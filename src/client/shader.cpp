@@ -207,6 +207,54 @@ public:
 	{
 		constants["ENABLE_TONE_MAPPING"] = g_settings->getBool("tone_mapping") ? 1 : 0;
 
+		// Visual concepts (experimental)
+		if (g_settings->getBool("enable_colored_lights"))
+			constants["ENABLE_COLORED_LIGHTS"] = 1;
+		if (g_settings->getBool("enable_warm_lighting"))
+			constants["ENABLE_WARM_LIGHTING"] = 1;
+		if (g_settings->getBool("enable_cinematic_grade"))
+			constants["ENABLE_CINEMATIC_GRADE"] = 1;
+		if (g_settings->getBool("enable_water_caustics"))
+			constants["ENABLE_WATER_CAUSTICS"] = 1;
+		if (g_settings->getBool("enable_night_sky"))
+			constants["ENABLE_NIGHT_SKY"] = 1;
+		if (g_settings->getBool("enable_night_vision"))
+			constants["ENABLE_NIGHT_VISION"] = 1;
+		if (g_settings->getBool("enable_underwater_effects")) {
+			constants["ENABLE_UNDERWATER_EFFECTS"] = 1;
+			// the post-processing passes draw the water around the camera
+			// (for everything on screen, with proper light shafts)
+			if (g_settings->getBool("enable_post_processing"))
+				constants["UNDERWATER_POST"] = 1;
+		}
+		if (g_settings->getBool("enable_weather_surfaces"))
+			constants["ENABLE_WEATHER_SURFACES"] = 1;
+		if (g_settings->getBool("enable_auto_materials")) {
+			constants["ENABLE_AUTO_MATERIALS"] = 1;
+			if (g_settings->getBool("enable_parallax"))
+				constants["ENABLE_PARALLAX"] = 1;
+		}
+
+		// Water reflections (fresnel sky + sun glint) work with or without
+		// shadows. Screen-space reflections need the post-processing pipeline.
+		if (g_settings->getBool("enable_water_reflections")) {
+			constants["ENABLE_WATER_REFLECTIONS"] = 1;
+			if (g_settings->getBool("enable_ssr") &&
+					g_settings->getBool("enable_post_processing")) {
+				constants["ENABLE_SSR"] = 1;
+				if (g_settings->getBool("enable_planar_reflections"))
+					constants["ENABLE_PLANAR_REFLECTIONS"] = 1;
+			}
+		}
+		if (g_settings->getBool("enable_ssao") &&
+				g_settings->getBool("enable_post_processing"))
+			constants["ENABLE_SSAO"] = 1;
+		if (g_settings->getBool("enable_natural_lighting") ||
+				g_settings->getBool("shader_pack_look"))
+			constants["ENABLE_NATURAL_LIGHTING"] = 1;
+		if (g_settings->get("tone_mapping_operator") == "aces")
+			constants["TONE_MAPPING_ACES"] = 1;
+
 		if (g_settings->getBool("enable_dynamic_shadows")) {
 			constants["ENABLE_DYNAMIC_SHADOWS"] = 1;
 			if (g_settings->getBool("shadow_map_color"))
@@ -214,9 +262,6 @@ public:
 
 			if (g_settings->getBool("shadow_poisson_filter"))
 				constants["POISSON_FILTER"] = 1;
-
-			if (g_settings->getBool("enable_water_reflections"))
-				constants["ENABLE_WATER_REFLECTIONS"] = 1;
 
 			if (g_settings->getBool("enable_translucent_foliage"))
 				constants["ENABLE_TRANSLUCENT_FOLIAGE"] = 1;
@@ -278,6 +323,8 @@ class MainShaderUniformSetter : public IShaderUniformSetter
 	CachedPixelShaderSetting<SamplerLayer_t> m_texture1{"texture1"};
 	CachedPixelShaderSetting<SamplerLayer_t> m_texture2{"texture2"};
 	CachedPixelShaderSetting<SamplerLayer_t> m_texture3{"texture3"};
+	CachedPixelShaderSetting<SamplerLayer_t> m_texture4{"texture4"};
+	CachedPixelShaderSetting<SamplerLayer_t> m_texture5{"texture5"};
 
 	// common material variables passed to shader
 	video::SColor m_material_color;
@@ -325,6 +372,10 @@ public:
 		m_texture2.set(&tex_id, services);
 		tex_id = 3;
 		m_texture3.set(&tex_id, services);
+		tex_id = 4;
+		m_texture4.set(&tex_id, services);
+		tex_id = 5;
+		m_texture5.set(&tex_id, services);
 
 		video::SColorf colorf(m_material_color);
 		m_material_color_setting.set(colorf, services);

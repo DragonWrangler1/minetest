@@ -57,4 +57,61 @@ private:
 };
 
 
+/**
+ * Copy of the previous frame (rgb = scene color,
+ * a = linear view depth in nodes) used by screen-space water reflections.
+ * Written by SceneCaptureStep after the 3D scene has been drawn and sampled
+ * by the liquid shaders in the next frame.
+ */
+struct SceneCaptureState {
+	video::ITexture *texture = nullptr;
+	// projection * view of the frame the capture was taken from
+	core::matrix4 view_proj;
+	// camera offset (BS units) at capture time
+	v3f camera_offset;
+	bool valid = false;
+};
+extern SceneCaptureState g_scene_capture;
+
+/**
+ * Water refraction: when the map's transparent pass begins, the scene drawn
+ * so far (sky, terrain, objects; no water) is copied from `src` into `dst`,
+ * whose colour texture the water shader samples with a ripple offset.
+ */
+struct RefractionCaptureState {
+	video::IRenderTarget *src = nullptr;
+	video::IRenderTarget *dst = nullptr;
+	video::ITexture *texture = nullptr;
+	bool valid = false; // copied this frame
+};
+extern RefractionCaptureState g_refraction;
+
+/// Keeps g_refraction pointing at the current 3D render target and copy
+class RefractionSetupStep : public TrivialRenderStep
+{
+public:
+	RefractionSetupStep(TextureBufferOutput *src, TextureBufferOutput *dst,
+			TextureBuffer *buffer, u8 index) :
+		m_src(src), m_dst(dst), m_buffer(buffer), m_index(index) {}
+	~RefractionSetupStep();
+	void run(PipelineContext &context) override;
+private:
+	TextureBufferOutput *m_src, *m_dst;
+	TextureBuffer *m_buffer;
+	u8 m_index;
+};
+
+class SceneCaptureStep : public PostProcessingStep
+{
+public:
+	SceneCaptureStep(u32 shader_id, const std::vector<u8> &texture_map,
+			TextureBuffer *buffer, u8 target_index);
+	~SceneCaptureStep();
+	void reset(PipelineContext &context) override;
+	void run(PipelineContext &context) override;
+private:
+	TextureBuffer *buffer;
+	u8 target_index;
+};
+
 RenderStep *addPostProcessing(RenderPipeline *pipeline, RenderStep *previousStep, v2f scale, Client *client);

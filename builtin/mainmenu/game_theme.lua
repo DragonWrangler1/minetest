@@ -8,7 +8,24 @@ local COLORS = {
 	dark = { clouds = "#1c2a47", sky = "#090b1a" },
 	light = { clouds = "#f0f0ff", sky = "#8cbafa" },
 	halloween = { clouds = "#d2691e", sky = "#1a0b2e" },
+	lantern = { clouds = "#3a4560", sky = "#111a2c" },
 }
+
+local function get_colors()
+	if not core.settings:has("menu_theme") then
+		if os.date("%m-%d") == "10-31" then
+			return COLORS.halloween
+		end
+		if lantern.enabled() then
+			return COLORS.lantern
+		end
+	end
+	local c = COLORS[core.settings:get("menu_theme")]
+	if not c then
+		core.log("warning", "Invalid menu theme: " .. core.settings:get("menu_theme"))
+	end
+	return c
+end
 
 --------------------------------------------------------------------------------
 function mm_game_theme.init()
@@ -38,18 +55,14 @@ function mm_game_theme.set_engine(hide_decorations)
 	mm_game_theme.clear_single("footer")
 	core.set_clouds(false)
 
-	if not hide_decorations then
+	-- The lantern layout has its own title instead of header/footer images
+	if not hide_decorations and not lantern.enabled() then
 		mm_game_theme.set_engine_single("header")
 		mm_game_theme.set_engine_single("footer")
 	end
 
-	local c = COLORS[core.settings:get("menu_theme")]
-	if not core.settings:has("menu_theme") and os.date("%m-%d") == "10-31" then
-		c = COLORS.halloween
-	end
-	if not c then
-		core.log("warning", "Invalid menu theme: " .. core.settings:get("menu_theme"))
-	else
+	local c = get_colors()
+	if c then
 		core.set_clouds_color(c.clouds)
 		core.set_sky_color(c.sky)
 	end
@@ -69,7 +82,7 @@ function mm_game_theme.set_game(gamedetails)
 	mm_game_theme.gameid = gamedetails.id
 	mm_game_theme.set_music(gamedetails)
 
-	core.set_topleft_text(gamedetails.name)
+	core.set_topleft_text(lantern.enabled() and "" or gamedetails.name)
 
 	local have_bg = false
 	local have_overlay = mm_game_theme.set_game_single("overlay", gamedetails)
@@ -82,16 +95,13 @@ function mm_game_theme.set_game(gamedetails)
 	mm_game_theme.clear_single("footer")
 	core.set_clouds(false)
 
-	mm_game_theme.set_game_single("header", gamedetails)
-	mm_game_theme.set_game_single("footer", gamedetails)
-
-	local c = COLORS[core.settings:get("menu_theme")]
-	if not core.settings:has("menu_theme") and os.date("%m-%d") == "10-31" then
-		c = COLORS.halloween
+	if not lantern.enabled() then
+		mm_game_theme.set_game_single("header", gamedetails)
+		mm_game_theme.set_game_single("footer", gamedetails)
 	end
-	if not c then
-		core.log("warning", "Invalid menu theme: " .. core.settings:get("menu_theme"))
-	else
+
+	local c = get_colors()
+	if c then
 		core.set_clouds_color(c.clouds)
 		core.set_sky_color(c.sky)
 	end

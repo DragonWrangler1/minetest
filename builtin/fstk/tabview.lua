@@ -31,6 +31,7 @@ local function add_tab(self,tab)
 		tabsize = tab.tabsize,
 		formspec_version = tab.formspec_version or 6,
 		on_change = tab.on_change,
+		lantern_layout = tab.lantern_layout,
 		tabdata = {},
 	}
 
@@ -45,11 +46,108 @@ local function add_tab(self,tab)
 end
 
 --------------------------------------------------------------------------------
+-- "lantern" layout: full-window formspec with a vertical navigation on the
+-- left (tabs + end button) and the tab's content on the right.
+-- Tabs can read `tabview.lantern` (geometry of the content area) to render
+-- a layout of their own; other tabs get their usual size in a glass panel.
+local LEGACY_W, LEGACY_H = 15.5, 7.1
+
+local function get_formspec_lantern(self, tab)
+	local C = lantern.colors
+	local W = lantern.get_screen()
+
+	local M = W >= 24 and 0.9 or 0.6
+	local NW = W >= 24 and 5.0 or 4.4
+	local x0 = M + NW + M
+	-- Small windows: use more (smaller) units so that everything fits
+	local H, px
+	W, H, px = lantern.get_screen(x0 + LEGACY_W + M, 12.5)
+	local CW = W - x0 - M
+
+	self.lantern = { x = x0, y = M, w = CW, h = H - 2 * M, px = px,
+		W = W, H = H, nav_x = M, nav_w = NW }
+
+	local content = tab.get_formspec(self, tab.name, tab.tabdata, tab.tabsize)
+
+	local fs = {
+		("formspec_version[6]size[%f,%f,false]padding[0,0]position[0.5,0.5]anchor[0.5,0.5]"):format(W, H),
+		"bgcolor[;neither]",
+		lantern.shade(),
+	}
+
+	-- Title
+	local version = core.get_version()
+	fs[#fs + 1] = ("style_type[label;font=bold;font_size=*2.1;textcolor=%s]label[%f,%f;%s]"):format(
+			C.text, M, M + 0.3, "M I N E T E S T")
+	fs[#fs + 1] = ("style_type[label;font=bold;font_size=*0.85;textcolor=%s]label[%f,%f;%s]"):format(
+			lantern.colors.amber, M + 0.03, M + 0.8, "R E M A S T E R E D")
+	fs[#fs + 1] = ("style_type[label;font=;font_size=*0.8;textcolor=%s]label[%f,%f;%s]"):format(
+			C.dim, M + 0.03, M + 1.2, core.formspec_escape(version.hash or version.string))
+	fs[#fs + 1] = "style_type[label;font=;font_size=;textcolor=]"
+
+	-- Navigation
+	local item_h = 0.95
+	local y = M + 1.9
+	local icon_s = 0.5
+	local text_pad = math.floor((0.3 + icon_s + 0.35) * px)
+	local function nav_item(name, caption, icon, selected)
+		fs[#fs + 1] = ("image[%f,%f;%f,%f;%s]"):format(M + 0.3, y + (item_h - icon_s) / 2,
+				icon_s, icon_s, lantern.tex(icon))
+		fs[#fs + 1] = lantern.button_style(name, selected and "nav_selected" or "nav",
+				"halign=left" .. (selected and ";font=bold" or ""), text_pad)
+		fs[#fs + 1] = ("button[%f,%f;%f,%f;%s;%s]"):format(M, y, NW, item_h, name, caption)
+		y = y + item_h + 0.12
+	end
+
+	local icons = {
+		["local"] = "lantern_icon_play.png",
+		online = "lantern_icon_globe.png",
+		content = "lantern_icon_layers.png",
+		about = "lantern_icon_info.png",
+	}
+	for i = 1, #self.tablist do
+		local caption = self.tablist[i].caption
+		if type(caption) == "function" then
+			caption = caption(self)
+		end
+		nav_item("lantern_nav_" .. i, caption, icons[self.tablist[i].name] or "lantern_icon_play.png",
+				i == self.last_tab_index)
+	end
+	if self.end_button then
+		nav_item(self.end_button.name, self.end_button.label, "lantern_icon_gear.png", false)
+	end
+	self.lantern.nav_bottom = y
+
+	-- Content
+	if tab.lantern_layout then
+		fs[#fs + 1] = content
+	else
+		local caption = tab.caption
+		if type(caption) == "function" then
+			caption = caption(self)
+		end
+		fs[#fs + 1] = lantern.heading(x0, M + 0.35, caption)
+		local cy = M + 1.3
+		fs[#fs + 1] = lantern.panel(x0 - 0.15, cy - 0.15, LEGACY_W + 0.3, LEGACY_H + 0.3)
+		fs[#fs + 1] = ("container[%f,%f]"):format(x0, cy)
+		fs[#fs + 1] = content
+		fs[#fs + 1] = "container_end[]"
+	end
+
+	return table.concat(fs)
+end
+
+--------------------------------------------------------------------------------
 local function get_formspec(self)
 	if self.hidden or (self.parent ~= nil and self.parent.hidden) then
 		return ""
 	end
 	local tab = self.tablist[self.last_tab_index]
+
+	if self.parent == nil and self.use_lantern and self.use_lantern() then
+		return get_formspec_lantern(self, tab)
+	end
+	self.lantern = nil
 
 	local content, prepend = tab.get_formspec(self, tab.name, tab.tabdata, tab.tabsize)
 
@@ -206,6 +304,15 @@ local function handle_tab_buttons(self,fields)
 		return true
 	end
 
+	for i = 1, #self.tablist do
+		if fields["lantern_nav_" .. i] then
+			if i ~= self.last_tab_index then
+				switch_to_tab(self, i)
+			end
+			return true
+		end
+	end
+
 	return false
 end
 
@@ -263,6 +370,9 @@ local tabview_metatable = {
 			function(self,state) self.fixed_size = state end,
 	set_end_button =
 			function(self, v) self.end_button = v end,
+	-- `f` returns whether to use the full-window "lantern" layout
+	set_lantern =
+			function(self, f) self.use_lantern = f end,
 	tab_header = tab_header,
 	handle_tab_buttons = handle_tab_buttons
 }

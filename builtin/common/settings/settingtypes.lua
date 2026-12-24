@@ -513,9 +513,13 @@ function settingtypes.parse_config_file(read_all, parse_mods)
 		local mods = pkgmgr.global_mods:get_list()
 		table.sort(mods, function(a, b) return a.name < b.name end)
 
+		-- The same mod can be listed twice, e.g. when a mod folder in the
+		-- user's mods is a link to one in the shared mods: show it once.
+		local seen_paths = {}
 		for _, mod in ipairs(mods) do
 			local path = mod.path .. DIR_DELIM .. FILENAME
-			local file = io.open(path, "r")
+			local file = not seen_paths[mod.path] and io.open(path, "r")
+			seen_paths[mod.path] = true
 			if file then
 				if not mods_category_initialized then
 					fgettext_ne("Content: Mods") -- not used, but needed for xgettext

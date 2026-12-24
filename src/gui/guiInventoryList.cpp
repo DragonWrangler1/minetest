@@ -150,6 +150,14 @@ void GUIInventoryList::draw()
 			// all other non-hovered slots
 			add_rectangle(true, video::SColor(255, 255, 255, 255), rect_clip);
 
+		} else if (m_options.slot_mask && !m_options.slotborder) {
+			// Rounded slot, tinted by the slot color
+			video::ITexture *tex = m_options.slot_mask.get();
+			const video::SColor c = hovering ? m_options.slotbg_h : m_options.slotbg_n;
+			const video::SColor colors[4] = {c, c, c, c};
+			core::rect<s32> src(v2s32(), tex->getOriginalSize());
+			driver->draw2DImage(tex, rect, src, &AbsoluteClippingRect, colors, true);
+
 		} else {
 			add_rectangle(true, hovering ? m_options.slotbg_h : m_options.slotbg_n, rect_clip);
 		}

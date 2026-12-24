@@ -2936,6 +2936,22 @@ int ObjectRef::l_set_lighting(lua_State *L)
 	}
 	lua_pop(L, 1); // static
 
+	lua_getfield(L, 2, "weather");
+	if (lua_istable(L, -1)) {
+		auto &w = lighting.weather;
+		auto get01 = [&] (const char *name, float &v) {
+			v = rangelim(getfloatfield_default(L, -1, name, v), 0.0f, 1.0f);
+		};
+		get01("wetness", w.wetness);
+		get01("puddles", w.puddles);
+		get01("snow", w.snow);
+		get01("rain", w.rain);
+		get01("lightning", w.lightning);
+		w.heat = rangelim(getfloatfield_default(L, -1, "heat", w.heat), -100.0f, 200.0f);
+		w.humidity = rangelim(getfloatfield_default(L, -1, "humidity", w.humidity), -100.0f, 200.0f);
+	}
+	lua_pop(L, 1); // weather
+
 	getServer(L)->setLighting(player, lighting);
 	return 0;
 }
@@ -2982,6 +2998,23 @@ int ObjectRef::l_get_lighting(lua_State *L)
 	lua_pushnumber(L, lighting.volumetric_light_strength);
 	lua_setfield(L, -2, "strength");
 	lua_setfield(L, -2, "volumetric_light");
+
+	lua_newtable(L); // "weather"
+	lua_pushnumber(L, lighting.weather.wetness);
+	lua_setfield(L, -2, "wetness");
+	lua_pushnumber(L, lighting.weather.puddles);
+	lua_setfield(L, -2, "puddles");
+	lua_pushnumber(L, lighting.weather.snow);
+	lua_setfield(L, -2, "snow");
+	lua_pushnumber(L, lighting.weather.rain);
+	lua_setfield(L, -2, "rain");
+	lua_pushnumber(L, lighting.weather.lightning);
+	lua_setfield(L, -2, "lightning");
+	lua_pushnumber(L, lighting.weather.heat);
+	lua_setfield(L, -2, "heat");
+	lua_pushnumber(L, lighting.weather.humidity);
+	lua_setfield(L, -2, "humidity");
+	lua_setfield(L, -2, "weather");
 
 	lua_newtable(L); // "bloom"
 	lua_pushnumber(L, lighting.bloom_intensity);

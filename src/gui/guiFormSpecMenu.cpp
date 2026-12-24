@@ -50,6 +50,7 @@
 #include "guiScene.h"
 #include "gui/StyleSpec.h"
 #include "gui/guiTable.h"
+#include "gui/guiTheme.h"
 
 #define MY_CHECKPOS(a,b)													\
 	if (v_pos.size() != 2) {												\
@@ -2489,8 +2490,10 @@ void GUIFormSpecMenu::parseBackgroundColor(parserData *data, const std::string &
 	}
 
 	// bgcolor
-	if (parameter_count >= 1 && !parts[0].empty())
+	if (parameter_count >= 1 && !parts[0].empty()) {
 		parseColorString(parts[0], m_bgcolor, false);
+		m_bgcolor_is_default = false;
+	}
 
 	// fullscreen
 	if (parameter_count >= 2) {
@@ -3255,7 +3258,17 @@ void GUIFormSpecMenu::regenerateGui(v2u32 screensize)
 
 	m_formspec_version = 1;
 	m_bgcolor = video::SColor(140, 0, 0, 0);
+	m_bgcolor_is_default = true;
 	m_tabheader_upper_edge = 0;
+
+	const bool lantern = gui_theme::isLantern();
+	if (lantern) {
+		// Theme defaults; listcolors[] etc. still override these.
+		mydata.inventorylist_options.slotbg_n = gui_theme::lantern::slot;
+		mydata.inventorylist_options.slotbg_h = gui_theme::lantern::slot_hovered;
+		mydata.inventorylist_options.slot_mask.grab(
+				gui_theme::getTexture(m_tsrc, "lantern_slot_mask.png"));
+	}
 
 	{
 		v3f formspec_bgcolor = g_settings->getV3F("formspec_fullscreen_bg_color").value_or(v3f());
@@ -3267,8 +3280,13 @@ void GUIFormSpecMenu::regenerateGui(v2u32 screensize)
 		);
 	}
 
-	m_default_tooltip_bgcolor = video::SColor(255,110,130,60);
-	m_default_tooltip_color = video::SColor(255,255,255,255);
+	if (lantern) {
+		m_default_tooltip_bgcolor = video::SColor(240, 16, 18, 23);
+		m_default_tooltip_color = gui_theme::lantern::text;
+	} else {
+		m_default_tooltip_bgcolor = video::SColor(255,110,130,60);
+		m_default_tooltip_color = video::SColor(255,255,255,255);
+	}
 
 	// Add tooltip
 	{
@@ -3728,8 +3746,22 @@ void GUIFormSpecMenu::drawMenu()
 
 	if (m_bgfullscreen)
 		driver->draw2DRectangle(m_fullscreen_bgcolor, allbg, &allbg);
-	if (m_bgnonfullscreen)
-		driver->draw2DRectangle(m_bgcolor, AbsoluteRect, &AbsoluteClippingRect);
+	if (m_bgnonfullscreen) {
+		video::ITexture *panel = nullptr;
+		if (m_bgcolor_is_default && gui_theme::isLantern())
+			panel = gui_theme::getTexture(m_tsrc, "lantern_panel.png");
+		if (panel) {
+			// Glass panel with rounded corners, slightly larger than the form
+			const s32 pad = std::max<s32>(2, imgsize.X / 8);
+			core::rect<s32> r = AbsoluteRect;
+			r.UpperLeftCorner -= v2s32(pad, pad);
+			r.LowerRightCorner += v2s32(pad, pad);
+			gui_theme::drawNineSlice(driver, panel, r, 16,
+					std::max<s32>(14, imgsize.X / 4), nullptr);
+		} else {
+			driver->draw2DRectangle(m_bgcolor, AbsoluteRect, &AbsoluteClippingRect);
+		}
+	}
 
 	/*
 		Draw rect_mode tooltip

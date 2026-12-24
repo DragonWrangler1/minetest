@@ -30,6 +30,11 @@ void imageCleanTransparent(video::IImage *src, u32 threshold);
  * ignored. */
 video::SColor imageAverageColor(const video::IImage *img);
 
+/// Color of the brightest pixels of an image (what a lamp's glowing part
+/// looks like). Saturated bright pixels count more than white highlights.
+/// Alpha of the result = brightness of those pixels (0 = image is empty).
+video::SColor imageGlowColor(const video::IImage *img);
+
 /* Scale a region of an image into another image, using nearest-neighbor with
  * anti-aliasing; treat pixels as crisp rectangles, but blend them at boundaries
  * to prevent non-integer scaling ratio artifacts.  Note that this may cause

@@ -40,6 +40,57 @@ local function get_label(setting)
 end
 
 
+-- "lantern" UI theme: components get a second argument `ctx` from the
+-- settings dialog, `ctx.lantern` is true when the new layout is used.
+local C = {
+	amber = "#F2A541", amber_light = "#FFE2B8", cyan_light = "#A8EBF3",
+	text = "#F3F1EC", muted = "#C9C5BC", dim = "#B9B5AC", dark_text = "#1C1306",
+}
+
+local function tex(name)
+	return core.formspec_escape(defaulttexturedir .. name)
+end
+
+-- Rough performance cost of graphics settings, shown as a small tag
+-- next to the setting. 1 = low, 2 = medium, 3 = high.
+local setting_cost = {
+	enable_dynamic_shadows = 3, enable_ssao = 3, enable_parallax = 2,
+	enable_water_reflections = 2, enable_ssr = 2, enable_volumetric_lighting = 2,
+	enable_taa = 2, enable_bloom = 1, enable_natural_lighting = 1,
+	enable_colored_lights = 1, enable_warm_lighting = 1, enable_cinematic_grade = 1,
+	enable_water_caustics = 1, enable_weather_surfaces = 1, enable_underwater_effects = 1,
+	enable_water_refraction = 1, enable_night_sky = 1, enable_night_vision = 1,
+	enable_auto_materials = 1, enable_translucent_foliage = 1, enable_3d_clouds = 1,
+	enable_waving_water = 1, enable_waving_leaves = 1, enable_waving_plants = 1,
+	enable_auto_exposure = 1, tone_mapping = 1, smooth_lighting = 1,
+	volumetric_clouds_quality = 3, shadow_filters = 2, cloud_style = 2,
+}
+make.setting_cost = setting_cost
+
+local cost_tag = {
+	{ fgettext_ne("Low"), C.cyan_light },
+	{ fgettext_ne("Medium"), C.muted },
+	{ fgettext_ne("High"), C.amber_light },
+}
+
+-- Small "cost" tag ending at x_end, vertically centered on cy.
+-- Returns formspec and the x where the tag starts.
+local function lantern_cost_tag(name, x_end, cy, ctx)
+	local cost = setting_cost[name]
+	if not cost then
+		return "", x_end
+	end
+	local text = cost_tag[cost][1]
+	local w = #text * ctx.char_w * 0.85 + 0.35
+	local x = x_end - w
+	return ("box[%f,%f;0.12,0.12;%s]style_type[label;font_size=*0.8;textcolor=%s]" ..
+			"label[%f,%f;%s]style_type[label;font_size=;textcolor=]tooltip[%f,%f;%f,0.4;%s]"):format(
+			x, cy - 0.06, cost_tag[cost][2], cost_tag[cost][2],
+			x + 0.22, cy, core.formspec_escape(text),
+			x, cy - 0.2, w, fgettext("Performance cost")), x
+end
+
+
 local function is_valid_number(value)
 	return type(value) == "number" and not (value ~= value or value >= math.huge or value <= -math.huge)
 end
@@ -49,7 +100,12 @@ function make.heading(text, info_text)
 	return {
 		full_width = true,
 		info_text = info_text,
-		get_formspec = function(self, avail_w)
+		get_formspec = function(self, avail_w, ctx)
+			if ctx and ctx.lantern then
+				return ("style_type[label;font=bold;font_size=*0.85;textcolor=%s]label[0,0.65;%s]" ..
+						"style_type[label;font=;font_size=;textcolor=]box[0,0.95;%f,0.02;#FFFFFF1F]"):format(
+						C.dim, core.formspec_escape(text:upper()), avail_w), 1.1
+			end
 			return ("label[0,0.6;%s]box[0,0.9;%f,0.05;#ccc6]"):format(core.formspec_escape(text), avail_w), 1.2
 		end,
 	}
@@ -166,9 +222,30 @@ function make.bool(setting)
 		info_text = setting.comment,
 		setting = setting,
 
-		get_formspec = function(self, avail_w)
+		get_formspec = function(self, avail_w, ctx)
 			local value = core.settings:get_bool(setting.name, core.is_yes(setting.default))
 			self.resettable = core.settings:has(setting.name)
+
+			if ctx and ctx.lantern then
+				-- Whole row is a button; a switch on the right shows the state
+				local h = 0.75
+				local sw_w, sw_h = 0.9, 0.49
+				local row = "togglerow_" .. setting.name
+				local sw = "toggle_" .. setting.name
+				local tag_fs, tag_x = lantern_cost_tag(setting.name, avail_w - sw_w - 0.25, h / 2, ctx)
+				local fs = {
+					("style[%s;border=false;bgimg=;bgcolor=#0000;halign=left;textcolor=%s;padding=0]"):format(
+							row, C.text),
+					("style[%s:hovered;bgcolor=#FFFFFF0C]"):format(row),
+					("button[0,0;%f,%f;%s;%s]"):format(tag_x - 0.1, h, row, get_label(setting)),
+					tag_fs,
+					("style[%s;border=false;bgimg=;bgcolor=#0000;padding=0]"):format(sw),
+					("image_button[%f,%f;%f,%f;%s;%s;]"):format(avail_w - sw_w, (h - sw_h) / 2, sw_w, sw_h,
+							tex(value and "lantern_switch_on.png" or "lantern_switch_off.png"), sw),
+					("box[0,%f;%f,0.02;#FFFFFF0F]"):format(h + 0.1, avail_w),
+				}
+				return table.concat(fs), h
+			end
 
 			local fs = ("checkbox[0,0.25;%s;%s;%s]"):format(
 				setting.name, get_label(setting), tostring(value))
@@ -176,6 +253,11 @@ function make.bool(setting)
 		end,
 
 		on_submit = function(self, fields)
+			if fields["togglerow_" .. setting.name] or fields["toggle_" .. setting.name] then
+				local value = core.settings:get_bool(setting.name, core.is_yes(setting.default))
+				core.settings:set_bool(setting.name, not value)
+				return true
+			end
 			if fields[setting.name] == nil then
 				return false
 			end
@@ -193,7 +275,7 @@ function make.enum(setting)
 		setting = setting,
 		max_w = 4.5,
 
-		get_formspec = function(self, avail_w)
+		get_formspec = function(self, avail_w, ctx)
 			local value = core.settings:get(setting.name) or setting.default
 			self.resettable = core.settings:has(setting.name)
 
@@ -205,6 +287,39 @@ function make.enum(setting)
 			end
 
 			local selected_idx = table.indexof(setting.values, value)
+
+			-- Few short options: a row of choice buttons instead of a dropdown
+			if ctx and ctx.lantern and #items <= 4 then
+				local widths, total = {}, 0
+				for i, item in ipairs(items) do
+					local text = labels[setting.values[i]] or setting.values[i]
+					widths[i] = math.max(1.1, #text * ctx.char_w + 0.5)
+					total = total + widths[i] + 0.1
+				end
+				local label_w = #get_label(setting) * ctx.char_w + 0.3
+				local full_w = ctx.full_w or avail_w
+				if total + label_w <= full_w then
+					local h = 0.75
+					local x = full_w - total + 0.1
+					local fs = { ("label[0,%f;%s]"):format(h / 2, get_label(setting)) }
+					local tag_fs = lantern_cost_tag(setting.name, x - 0.2, h / 2, ctx)
+					fs[#fs + 1] = tag_fs
+					for i, item in ipairs(items) do
+						local name = ("choice_%s_%d"):format(setting.name, i)
+						local sel = i == selected_idx
+						fs[#fs + 1] = ("style[%s;border=false;bgimg=%s;bgimg_middle=10;padding=-10;textcolor=%s%s]"):format(
+								name, tex(sel and "lantern_button_primary.png" or "lantern_button.png"),
+								sel and C.dark_text or C.text, sel and ";font=bold" or "")
+						fs[#fs + 1] = ("style[%s:hovered;bgimg=%s]"):format(name,
+								tex(sel and "lantern_button_primary_hovered.png" or "lantern_button_hovered.png"))
+						fs[#fs + 1] = ("button[%f,0.1;%f,0.55;%s;%s]"):format(x, widths[i], name, item)
+						x = x + widths[i] + 0.1
+					end
+					fs[#fs + 1] = ("box[0,%f;%f,0.02;#FFFFFF0F]"):format(h + 0.1, full_w)
+					return table.concat(fs), h
+				end
+			end
+
 			local fs = "label[0,0.1;" .. get_label(setting) .. "]"
 
 			fs = fs .. ("dropdown[0,0.3;%f,0.8;%s;%s;%d;true]"):format(
@@ -215,6 +330,15 @@ function make.enum(setting)
 
 		on_submit = function(self, fields)
 			local old_value = core.settings:get(setting.name) or setting.default
+			for i, option in ipairs(setting.values) do
+				if fields[("choice_%s_%d"):format(setting.name, i)] then
+					if option == old_value then
+						return false
+					end
+					core.settings:set(setting.name, option)
+					return true
+				end
+			end
 			local idx = tonumber(fields[setting.name]) or 0
 			local value = setting.values[idx]
 			if value == nil or value == old_value then

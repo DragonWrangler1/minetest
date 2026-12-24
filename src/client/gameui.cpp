@@ -37,7 +37,7 @@ inline static const char *yawToDirectionString(int yaw)
 void GameUI::init()
 {
 	// First line of debug text
-	m_guitext = gui::StaticText::add(guienv, utf8_to_wide(PROJECT_NAME_C).c_str(),
+	m_guitext = gui::StaticText::add(guienv, utf8_to_wide(PROJECT_DISPLAY_NAME).c_str(),
 		core::recti(), false, true, guiroot);
 
 	// Second line of debug text
@@ -95,7 +95,7 @@ void GameUI::update(const RunStats &stats, Client *client, MapDrawControl *draw_
 
 		std::ostringstream os(std::ios_base::binary);
 		os << std::fixed
-			<< PROJECT_NAME_C " " << g_version_hash
+			<< PROJECT_DISPLAY_NAME " " << g_version_hash
 			<< " | FPS: " << fps
 			<< std::setprecision(m_drawtime_avg < 10 ? 1 : 0)
 			<< " | drawtime: " << m_drawtime_avg << "ms"

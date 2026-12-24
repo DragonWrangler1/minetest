@@ -299,6 +299,9 @@ public:
 	void addUpdateMeshTaskForNode(v3s16 nodepos, bool urgent=false);
 
 	bool hasClientEvents() const { return !m_client_event_queue.empty(); }
+
+	// Whether the server ever sent player lighting (set_lighting)
+	bool hasReceivedLighting() const { return m_lighting_received; }
 	// Get event from queue. If queue is empty, it triggers an assertion failure.
 	ClientEvent * getClientEvent();
 
@@ -577,6 +580,7 @@ private:
 	bool m_itemdef_received = false;
 	bool m_nodedef_received = false;
 	bool m_activeobjects_received = false;
+	bool m_lighting_received = false;
 	bool m_mods_loaded = false;
 
 	std::vector<std::string> m_remote_media_servers;

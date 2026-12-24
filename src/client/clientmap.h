@@ -118,6 +118,9 @@ public:
 
 	void renderPostFx(CameraMode cam_mode);
 
+	// Light colour at the camera (as used for the post effect colour)
+	video::SColor getCameraLightColor() const { return m_camera_light_color; }
+
 	void invalidateMapBlockMesh(MapBlockMesh *mesh);
 
 	// For debug printing

@@ -1884,6 +1884,7 @@ void Client::handleCommand_SetLighting(NetworkPacket *pkt)
 	Lighting& lighting = m_env.getLocalPlayer()->getLighting();
 	auto &s = lighting.static_;
 
+	m_lighting_received = true;
 	*pkt >> lighting.shadow_intensity;
 	do {
 		if (!pkt->hasRemainingBytes())
@@ -1923,5 +1924,13 @@ void Client::handleCommand_SetLighting(NetworkPacket *pkt)
 		if (s.light_curve_set)
 			pkt->readRawString(reinterpret_cast<char*>(s.light_curve), sizeof(s.light_curve));
 		*pkt >> s.ao_gamma;
+		if (!pkt->hasRemainingBytes())
+			break;
+		// >= 5.19.0-dev
+		auto &w = lighting.weather;
+		*pkt >> w.wetness >> w.puddles >> w.snow >> w.rain >> w.lightning;
+		if (!pkt->hasRemainingBytes())
+			break;
+		*pkt >> w.heat >> w.humidity;
 	} while (0);
 }

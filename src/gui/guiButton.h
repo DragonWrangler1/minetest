@@ -272,5 +272,8 @@ private:
 	core::rect<s32> Padding;
 	core::vector2d<s32> ContentOffset;
 	video::SColor BgColor = video::SColor(0xFF,0xFF,0xFF,0xFF);
+	// Draw the "lantern" theme's glass pane instead of the bevelled one
+	// (only for buttons without bgcolor/bgimg styling)
+	bool LanternPane = false;
 	// END PATCH
 };

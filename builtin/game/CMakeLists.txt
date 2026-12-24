@@ -2,6 +2,7 @@ set(BUILTIN_GAME_SRCS
 	game/async.lua
 	game/auth.lua
 	game/chat.lua
+	game/climate.lua
 	game/constants.lua
 	game/death_screen.lua
 	game/deprecated.lua

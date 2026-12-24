@@ -21,6 +21,11 @@
 #include "util/basic_macros.h"
 #include "util/tracy_wrapper.h"
 #include "client/renderingengine.h"
+#include "client/render/secondstage.h"
+#include "client/render/planar_reflection.h"
+
+// texture layer of map materials that receives the scene capture (see secondstage.h)
+static constexpr u32 TEXTURE_LAYER_SCENE_CAPTURE = 2;
 
 #include <queue>
 
@@ -1142,6 +1147,16 @@ void ClientMap::renderMap(video::IVideoDriver* driver, s32 pass)
 	// Render all mesh buffers in order
 	drawcall_count += draw_order.size();
 
+	// Water refraction: copy the scene drawn so far (no water yet) before
+	// the first transparent buffer
+	video::ITexture *refract_tex = nullptr;
+	if (is_transparent_pass && !g_planar.rendering && g_refraction.src && g_refraction.dst &&
+			g_refraction.texture && !draw_order.empty()) {
+		driver->blitRenderTarget(g_refraction.src, g_refraction.dst);
+		g_refraction.valid = true;
+		refract_tex = g_refraction.texture;
+	}
+
 	for (auto &descriptor : draw_order) {
 		if (!descriptor.m_reuse_material) {
 			auto &material = descriptor.getMaterial();
@@ -1168,12 +1183,57 @@ void ClientMap::renderMap(video::IVideoDriver* driver, s32 pass)
 				layer.AnisotropicFilter = 0;
 			}
 
+			// pass last frame's scene capture for screen-space reflections
+			if (g_scene_capture.valid) {
+				auto &layer = material.TextureLayers[TEXTURE_LAYER_SCENE_CAPTURE];
+				layer.Texture = g_scene_capture.texture;
+				layer.TextureWrapU = video::E_TEXTURE_CLAMP::ETC_CLAMP_TO_EDGE;
+				layer.TextureWrapV = video::E_TEXTURE_CLAMP::ETC_CLAMP_TO_EDGE;
+				layer.MinFilter = video::ETMINF_LINEAR_MIPMAP_NEAREST;
+				layer.MagFilter = video::ETMAGF_LINEAR;
+				layer.AnisotropicFilter = 0;
+			}
+
+			// the refraction copy for liquids (layer 1 is otherwise only
+			// used for cracks, which liquids don't show)
+			bool set_refract = false;
+			if (refract_tex && !material.TextureLayers[1].Texture) {
+				auto &layer = material.TextureLayers[1];
+				layer.Texture = refract_tex;
+				layer.TextureWrapU = video::E_TEXTURE_CLAMP::ETC_CLAMP_TO_EDGE;
+				layer.TextureWrapV = video::E_TEXTURE_CLAMP::ETC_CLAMP_TO_EDGE;
+				layer.MinFilter = video::ETMINF_LINEAR_MIPMAP_NEAREST;
+				layer.MagFilter = video::ETMAGF_LINEAR;
+				layer.AnisotropicFilter = 0;
+				set_refract = true;
+			}
+
+			// planar water reflection (layers 4, 5), in the transparent pass
+			bool set_planar = false;
+			if (is_transparent_pass && g_planar.valid) {
+				for (u32 l = 4; l <= 5; l++) {
+					auto &layer = material.TextureLayers[l];
+					layer.Texture = l == 4 ? g_planar.color : g_planar.depth;
+					layer.TextureWrapU = video::E_TEXTURE_CLAMP::ETC_CLAMP_TO_EDGE;
+					layer.TextureWrapV = video::E_TEXTURE_CLAMP::ETC_CLAMP_TO_EDGE;
+					layer.MinFilter = l == 4 ? video::ETMINF_LINEAR_MIPMAP_NEAREST : video::ETMINF_NEAREST_MIPMAP_NEAREST;
+					layer.MagFilter = l == 4 ? video::ETMAGF_LINEAR : video::ETMAGF_NEAREST;
+					layer.AnisotropicFilter = 0;
+				}
+				set_planar = true;
+			}
+
 			driver->setMaterial(material);
 			++material_swaps;
+			if (set_refract)
+				material.TextureLayers[1].Texture = nullptr;
+			if (set_planar)
+				material.TextureLayers[4].Texture = material.TextureLayers[5].Texture = nullptr;
 			if (auto *tex = material.getTexture(0); tex && tex->getType() == video::ETT_2D_ARRAY)
 				++array_texture_use;
 
 			material.TextureLayers[ShadowRenderer::TEXTURE_LAYER_SHADOW].Texture = nullptr;
+			material.TextureLayers[TEXTURE_LAYER_SCENE_CAPTURE].Texture = nullptr;
 		}
 
 		m.setTranslation(descriptor.m_pos);
@@ -1444,6 +1504,12 @@ void ClientMap::renderPostFx(CameraMode cam_mode)
 			!m_control.allow_noclip) {
 		post_color = video::SColor(255, 0, 0, 0);
 	}
+
+	// The shaders draw the water around the camera themselves (fog,
+	// absorption, light shafts): keep only a light tint
+	static const bool underwater_fog = g_settings->getBool("enable_underwater_effects");
+	if (underwater_fog && features.isLiquidRender() && post_color.getAlpha() != 0)
+		post_color.setAlpha(post_color.getAlpha() * 3 / 20);
 
 	if (post_color.getAlpha() != 0) {
 		// Draw a full-screen rectangle

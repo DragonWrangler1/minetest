@@ -424,7 +424,7 @@ void GameFormSpec::showPauseMenu()
 	if (!control_text.empty()) {
 		os << "textarea[9.25,0.8;4.625,6.1;;" << control_text << ";]";
 	}
-	os << "textarea[0.375,0.8;4.625,6.075;;" << PROJECT_NAME_C " " VERSION_STRING "\n"
+	os << "textarea[0.375,0.8;4.625,6.075;;" << PROJECT_DISPLAY_NAME " " VERSION_STRING "\n"
 		<< "\n" <<  strgettext("Game info:") << "\n";
 
 	const std::string &address = m_client->getAddressName();

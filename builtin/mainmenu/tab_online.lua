@@ -86,6 +86,299 @@ local function find_selected_server()
 	end
 end
 
+local function get_table_columns()
+	return "tablecolumns[" ..
+		-- TRANSLATORS: Also known as "latency"
+		"image,tooltip=" .. fgettext("Ping") .. "," ..
+		"0=" .. core.formspec_escape(defaulttexturedir .. "blank.png") .. "," ..
+		"1=" .. core.formspec_escape(defaulttexturedir .. "server_ping_4.png") .. "," ..
+		"2=" .. core.formspec_escape(defaulttexturedir .. "server_ping_3.png") .. "," ..
+		"3=" .. core.formspec_escape(defaulttexturedir .. "server_ping_2.png") .. "," ..
+		"4=" .. core.formspec_escape(defaulttexturedir .. "server_ping_1.png") .. "," ..
+		"5=" .. core.formspec_escape(defaulttexturedir .. "server_favorite.png") .. "," ..
+		"6=" .. core.formspec_escape(defaulttexturedir .. "server_public.png") .. "," ..
+		"7=" .. core.formspec_escape(defaulttexturedir .. "server_incompatible.png") .. ";" ..
+		"color,span=1;" ..
+		"text,align=inline;"..
+		"color,span=1;" ..
+		"text,align=inline,width=4.25;" ..
+		"image,tooltip=" .. fgettext("Creative mode") .. "," ..
+		"0=" .. core.formspec_escape(defaulttexturedir .. "blank.png") .. "," ..
+		"1=" .. core.formspec_escape(defaulttexturedir .. "server_flags_creative.png") .. "," ..
+		"align=inline,padding=0.25,width=1.5;" ..
+		-- TRANSLATORS: PvP = Player versus Player
+		"image,tooltip=" .. fgettext("Damage / PvP") .. "," ..
+		"0=" .. core.formspec_escape(defaulttexturedir .. "blank.png") .. "," ..
+		"1=" .. core.formspec_escape(defaulttexturedir .. "server_flags_damage.png") .. "," ..
+		"2=" .. core.formspec_escape(defaulttexturedir .. "server_flags_pvp.png") .. "," ..
+		"align=inline,padding=0.25,width=1.5;" ..
+		"color,align=inline,span=1;" ..
+		"text,align=inline,padding=1]"
+end
+
+--------------------------------------------------------------------------------
+-- "lantern" layout: the classic server table and fields, arranged like the
+-- other Lantern screens (heading, filter pills, glass list, detail card).
+
+local function lantern_server_rows(tabdata, servers)
+	local C = lantern.colors
+	local dividers = {
+		fav = "5," .. C.amber_light .. "," .. fgettext("Favorites") .. ",,,0,0,,",
+		public = "6," .. C.cyan_light .. "," .. fgettext("Public Servers") .. ",,,0,0,,",
+		incompatible = "7," .. mt_color_grey .. "," .. fgettext("Incompatible Servers") .. ",,,0,0,,"
+	}
+	local order = tabdata.lantern_filter == "fav" and {"fav"} or {"fav", "public", "incompatible"}
+
+	tabdata.lookup = {}
+	local rows = {}
+	for _, section in ipairs(order) do
+		local section_servers = servers[section]
+		if next(section_servers) ~= nil then
+			rows[#rows + 1] = dividers[section]
+			for _, server in ipairs(section_servers) do
+				tabdata.lookup[#rows + 1] = server
+				rows[#rows + 1] = render_serverlist_row(server)
+			end
+		end
+	end
+	return rows
+end
+
+local function get_formspec_lantern(tabview, tabdata, table_columns)
+	local g = tabview.lantern
+	local C = lantern.colors
+	local fs = {}
+	local function add(...)
+		for i = 1, select("#", ...) do
+			fs[#fs + 1] = select(i, ...)
+		end
+	end
+	local function small_label(x, y, text, color)
+		add(("style_type[label;font_size=*0.85;textcolor=%s]label[%f,%f;%s]style_type[label;font_size=;textcolor=]")
+				:format(color or C.dim, x, y, text))
+	end
+
+	local lh = lantern.line_height(g.px, 0.5)
+	local servers = get_sorted_servers()
+
+	-- Header and filter pills
+	add(lantern.heading(g.x, g.y + 0.4, fgettext("Join a server"), 2.0))
+	local fav_label = fgettext_ne("Favorites") .. " · " .. #servers.fav
+	local pills = {
+		{ "lantern_filter_all", fgettext_ne("All servers"), tabdata.lantern_filter ~= "fav" },
+		{ "lantern_filter_fav", fav_label, tabdata.lantern_filter == "fav" },
+	}
+	local pw = {}
+	local total = 0
+	for i, p in ipairs(pills) do
+		pw[i] = lantern.text_width(p[2], g.px) + 0.9
+		total = total + pw[i] + 0.2
+	end
+	local px_ = g.x + g.w - total + 0.2
+	local ph = math.max(0.75, lh * 1.5)
+	for i, p in ipairs(pills) do
+		add(lantern.button_style(p[1], p[3] and "pill_selected" or "pill", p[3] and "font=bold" or nil),
+			("button[%f,%f;%f,%f;%s;%s]"):format(px_, g.y + 0.05, pw[i], ph, p[1],
+				core.formspec_escape(p[2])))
+		px_ = px_ + pw[i] + 0.2
+	end
+
+	-- Geometry
+	local DW = math.max(6.4, math.min(7.6, g.w * 0.36))
+	local LW = g.w - DW - 0.4
+	local dx = g.x + LW + 0.4
+	local top = g.y + 1.35
+
+	-- Search row
+	local sh = math.max(0.8, lh * 1.6)
+	add(lantern.panel(g.x, top, LW - 1.0, sh, "lantern_glass.png"),
+		("style[te_search;border=false;textcolor=%s]"):format(C.text),
+		("field[%f,%f;%f,%f;te_search;;%s]"):format(g.x + 0.2, top, LW - 2.6, sh,
+				core.formspec_escape(tabdata.search_for)),
+		"tooltip[te_search;" .. core.formspec_escape(table.concat({
+				fgettext("Possible filters"),
+				"game:<name>",
+				"mod:<name>",
+				"player:<name>",
+				"sort:[-](name|relevance|players|mods|uptime|ping|lag)",
+		}, "\n")) .. "]",
+		"field_enter_after_edit[te_search;true]",
+		"style[btn_mp_search,btn_mp_clear;border=false;bgimg=;padding=4]",
+		("image_button[%f,%f;0.6,0.6;%s;btn_mp_search;]"):format(g.x + LW - 2.35, top + (sh - 0.6) / 2,
+				lantern.tex("search.png")),
+		("image_button[%f,%f;0.6,0.6;%s;btn_mp_clear;]"):format(g.x + LW - 1.7, top + (sh - 0.6) / 2,
+				lantern.tex("clear.png")),
+		lantern.button_style("btn_mp_refresh", "secondary"),
+		("button[%f,%f;%f,%f;btn_mp_refresh;]"):format(g.x + LW - 0.85, top, 0.85, sh),
+		("image[%f,%f;0.5,0.5;%s]"):format(g.x + LW - 0.85 + 0.175, top + (sh - 0.5) / 2,
+				lantern.tex("refresh.png")),
+		"tooltip[btn_mp_clear;" .. fgettext("Clear") .. "]",
+		"tooltip[btn_mp_search;" .. fgettext("Search") .. "]",
+		"tooltip[btn_mp_refresh;" .. fgettext("Refresh") .. "]")
+
+	-- Server table
+	local ly = top + sh + 0.25
+	local list_h = g.y + g.h - ly
+	add(lantern.panel(g.x, ly, LW, list_h, "lantern_glass.png"),
+		"tableoptions[background=#00000000;border=false;highlight=#F2A54140;highlight_text=#FFFFFF]",
+		table_columns,
+		("table[%f,%f;%f,%f;servers;"):format(g.x + 0.2, ly + 0.2, LW - 0.4, list_h - 0.4))
+
+	local rows = lantern_server_rows(tabdata, servers)
+	add(table.concat(rows, ","))
+
+	local selected_server = find_selected_server()
+	local selected_row_idx = 0
+	if selected_server then
+		for i, server in pairs(tabdata.lookup) do
+			if selected_server.address == server.address and
+					selected_server.port == server.port then
+				selected_row_idx = i
+				break
+			end
+		end
+	end
+	add(";", tostring(selected_row_idx), "]")
+	if #rows == 0 then
+		small_label(g.x + 0.4, ly + 0.5, tabdata.lantern_filter == "fav" and
+				fgettext("No favorites yet. Join a server to add it here.") or
+				fgettext("No servers found. Check your connection and refresh."), C.muted)
+	end
+
+	-- Detail card
+	local dy = top
+	local dh = g.y + g.h - dy
+	add(lantern.panel(dx, dy, DW, dh))
+	local ix, iw = dx + 0.35, DW - 0.7
+	local y = dy + 0.3 + lh * 0.5
+
+	-- bottom part: address, name/password, buttons
+	local fh = math.max(0.75, lh * 1.5)
+	local bh = math.max(0.95, lh * 1.8)
+	local by = dy + dh - 0.35 - bh
+	local np_y = by - 0.3 - fh
+	local ad_y = np_y - lh * 1.3 - 0.25 - fh
+
+	if selected_server then
+		add(lantern.caption(ix, y, fgettext("SELECTED SERVER")))
+		-- icon buttons, right aligned
+		local icons = {}
+		if selected_server.url then
+			icons[#icons + 1] = { "btn_server_url", "server_url.png", fgettext("Open server website") }
+		end
+		local mods = selected_server.mods
+		if mods and #mods > 0 then
+			local tooltip = ""
+			if selected_server.gameid then
+				tooltip = fgettext("Game: $1", selected_server.gameid) .. "\n"
+			end
+			icons[#icons + 1] = { "btn_view_mods", "server_view_mods.png",
+					tooltip .. fgettext("Number of mods: $1", #mods) }
+		end
+		local clients_list = selected_server.clients_list
+		if clients_list and #clients_list > 0 then
+			table.sort(clients_list, function(a, b) return a:lower() < b:lower() end)
+			local shown = table.concat(clients_list, "\n", 1, math.min(5, #clients_list))
+			icons[#icons + 1] = { "btn_view_clients", "server_view_clients.png",
+					fgettext("Players:\n$1", shown) .. (#clients_list > 5 and "\n..." or "") }
+		end
+		if is_selected_fav() then
+			icons[#icons + 1] = { "btn_delete_favorite", "server_favorite_delete.png", fgettext("Remove favorite") }
+		else
+			icons[#icons + 1] = { "btn_add_favorite", "server_favorite.png", fgettext("Add favorite") }
+		end
+		local bx = dx + DW - 0.35 - #icons * 0.7 + 0.1
+		for _, ic in ipairs(icons) do
+			add(lantern.button_style(ic[1], "secondary"),
+				("button[%f,%f;0.6,0.6;%s;]"):format(bx, dy + 0.25, ic[1]),
+				("image[%f,%f;0.36,0.36;%s]"):format(bx + 0.12, dy + 0.37, lantern.tex(ic[2])),
+				("tooltip[%s;%s]"):format(ic[1], ic[3]))
+			bx = bx + 0.7
+		end
+
+		local name = selected_server.name or selected_server.address or ""
+		name = name:trim()
+		if #name > 40 then
+			name = name:sub(1, 38) .. "…"
+		end
+		y = y + lh * 1.5
+		add(lantern.heading(ix, y, core.formspec_escape(name), 1.35))
+		y = y + lh * 1.0
+
+		-- Facts
+		local facts = {}
+		if selected_server.gameid then
+			facts[#facts + 1] = { fgettext("Game"), core.formspec_escape(selected_server.gameid) }
+		end
+		if selected_server.clients and selected_server.clients_max then
+			facts[#facts + 1] = { fgettext("Players"), selected_server.clients .. " / " .. selected_server.clients_max }
+		end
+		if selected_server.ping then
+			facts[#facts + 1] = { fgettext("Ping"), math.floor(selected_server.ping * 1000 + 0.5) .. " ms" }
+		end
+		if selected_server.proto_min then
+			local compat = is_server_protocol_compat(selected_server.proto_min, selected_server.proto_max)
+			facts[#facts + 1] = { fgettext("Version"),
+				core.colorize(compat and C.cyan_light or C.amber,
+					core.formspec_escape(selected_server.version or "?") .. " · " ..
+					(compat and fgettext("compatible") or fgettext("incompatible"))) }
+		end
+		local facts_h = #facts * lh * 1.0
+		local desc_top = y + 0.15
+		local desc_h = ad_y - lh * 1.1 - 0.3 - facts_h - desc_top
+		if selected_server.description and selected_server.description ~= "" and desc_h > 0.6 then
+			add(("box[%f,%f;%f,%f;#00000055]"):format(ix, desc_top, iw, desc_h),
+				("style[mp_desc;border=false;textcolor=%s]"):format(C.nav_text),
+				("textarea[%f,%f;%f,%f;mp_desc;;%s]"):format(ix + 0.1, desc_top + 0.05, iw - 0.2, desc_h - 0.1,
+					core.formspec_escape(selected_server.description)))
+		end
+		local fy = desc_top + math.max(desc_h, 0) + 0.2 + lh * 0.5
+		for _, f in ipairs(facts) do
+			small_label(ix, fy, f[1], C.muted)
+			add(("label[%f,%f;%s]"):format(ix + 2.0, fy, f[2]))
+			fy = fy + lh * 1.0
+		end
+	else
+		add(lantern.caption(ix, y, fgettext("NO SERVER SELECTED")))
+		y = y + lh * 1.6
+		add(("style_type[label;textcolor=%s]label[%f,%f;%s]style_type[label;textcolor=]"):format(
+				C.muted, ix, y, fgettext("Pick a server, or type an address below.")))
+	end
+
+	-- Address / port
+	add(("box[%f,%f;%f,0.02;#FFFFFF14]"):format(ix, ad_y - lh * 1.1 - 0.15, iw),
+		("field[%f,%f;%f,%f;te_address;%s;%s]"):format(ix, ad_y, iw - 1.8, fh,
+			-- TRANSLATORS: Network address
+			fgettext("Address"), core.formspec_escape(core.settings:get("address"))),
+		("field[%f,%f;1.6,%f;te_port;%s;%s]"):format(ix + iw - 1.6, ad_y, fh,
+			-- TRANSLATORS: Network port
+			fgettext("Port"), core.formspec_escape(core.settings:get("remote_port"))),
+		("field[%f,%f;%f,%f;te_name;%s;%s]"):format(ix, np_y, iw / 2 - 0.1, fh,
+			fgettext("Name"), core.formspec_escape(core.settings:get("name"))),
+		("pwdfield[%f,%f;%f,%f;te_pwd;%s]"):format(ix + iw / 2 + 0.1, np_y, iw / 2 - 0.1, fh,
+			fgettext("Password")))
+
+	-- Buttons
+	local split = core.settings:get_bool("enable_split_login_register")
+	if split then
+		add(lantern.button_style("btn_mp_register", "secondary"),
+			("button[%f,%f;%f,%f;btn_mp_register;%s]"):format(ix, by, iw * 0.4 - 0.1, bh,
+				-- TRANSLATORS: Register an account on a server
+				fgettext("Register")),
+			lantern.button_style("btn_mp_login", "primary", "font=bold;font_size=*1.1"),
+			("button[%f,%f;%f,%f;btn_mp_login;%s]"):format(ix + iw * 0.4 + 0.1, by, iw * 0.6 - 0.1, bh,
+				-- TRANSLATORS: Login to server
+				fgettext("Login")))
+	else
+		add(lantern.button_style("btn_mp_login", "primary", "font=bold;font_size=*1.1"),
+			("button[%f,%f;%f,%f;btn_mp_login;%s]"):format(ix, by, iw, bh,
+				-- TRANSLATORS: Join a server
+				fgettext("Join")))
+	end
+
+	return table.concat(fs)
+end
+
 local function get_formspec(tabview, name, tabdata)
 	-- Update the cached supported proto info,
 	-- it may have changed after a change by the settings menu.
@@ -93,6 +386,10 @@ local function get_formspec(tabview, name, tabdata)
 
 	if not tabdata.search_for then
 		tabdata.search_for = ""
+	end
+
+	if tabview.lantern then
+		return get_formspec_lantern(tabview, tabdata, get_table_columns())
 	end
 
 	local retval =
@@ -117,7 +414,7 @@ local function get_formspec(tabview, name, tabdata)
 		"container_end[]" ..
 
 		"container[9.75,0]" ..
-		"box[0,0;5.75,7.1;#666666]" ..
+		"box[0,0;5.75,7.1;" .. (lantern.enabled() and "#FFFFFF0F" or "#666666") .. "]" ..
 
 		-- TRANSLATORS: Network address
 		"label[0.25,0.35;" .. fgettext("Address") .. "]" ..
@@ -130,7 +427,7 @@ local function get_formspec(tabview, name, tabdata)
 
 		-- Description Background
 		"label[0.25,1.6;" .. fgettext("Server Description") .. "]" ..
-		"box[0.25,1.85;5.25,2.7;#999999]"..
+		"box[0.25,1.85;5.25,2.7;" .. (lantern.enabled() and "#00000066" or "#999999") .. "]"..
 
 		-- Name / Password
 		"container[0,4.8]" ..
@@ -227,33 +524,7 @@ local function get_formspec(tabview, name, tabdata)
 	retval = retval .. "container_end[]"
 
 	-- Table
-	retval = retval .. "tablecolumns[" ..
-		-- TRANSLATORS: Also known as "latency"
-		"image,tooltip=" .. fgettext("Ping") .. "," ..
-		"0=" .. core.formspec_escape(defaulttexturedir .. "blank.png") .. "," ..
-		"1=" .. core.formspec_escape(defaulttexturedir .. "server_ping_4.png") .. "," ..
-		"2=" .. core.formspec_escape(defaulttexturedir .. "server_ping_3.png") .. "," ..
-		"3=" .. core.formspec_escape(defaulttexturedir .. "server_ping_2.png") .. "," ..
-		"4=" .. core.formspec_escape(defaulttexturedir .. "server_ping_1.png") .. "," ..
-		"5=" .. core.formspec_escape(defaulttexturedir .. "server_favorite.png") .. "," ..
-		"6=" .. core.formspec_escape(defaulttexturedir .. "server_public.png") .. "," ..
-		"7=" .. core.formspec_escape(defaulttexturedir .. "server_incompatible.png") .. ";" ..
-		"color,span=1;" ..
-		"text,align=inline;"..
-		"color,span=1;" ..
-		"text,align=inline,width=4.25;" ..
-		"image,tooltip=" .. fgettext("Creative mode") .. "," ..
-		"0=" .. core.formspec_escape(defaulttexturedir .. "blank.png") .. "," ..
-		"1=" .. core.formspec_escape(defaulttexturedir .. "server_flags_creative.png") .. "," ..
-		"align=inline,padding=0.25,width=1.5;" ..
-		-- TRANSLATORS: PvP = Player versus Player
-		"image,tooltip=" .. fgettext("Damage / PvP") .. "," ..
-		"0=" .. core.formspec_escape(defaulttexturedir .. "blank.png") .. "," ..
-		"1=" .. core.formspec_escape(defaulttexturedir .. "server_flags_damage.png") .. "," ..
-		"2=" .. core.formspec_escape(defaulttexturedir .. "server_flags_pvp.png") .. "," ..
-		"align=inline,padding=0.25,width=1.5;" ..
-		"color,align=inline,span=1;" ..
-		"text,align=inline,padding=1]" ..
+	retval = retval .. get_table_columns() ..
 		"table[0.25,1;9.25,5.8;servers;"
 
 	local servers = get_sorted_servers()
@@ -536,6 +807,15 @@ local function main_button_handler(tabview, fields, name, tabdata)
 		end
 	end
 
+	if fields.lantern_filter_all or fields.lantern_filter_fav then
+		tabdata.lantern_filter = fields.lantern_filter_fav and "fav" or nil
+		if tabdata.lantern_filter == "fav" and not is_selected_fav() then
+			-- keep the highlighted row and the selection in step
+			set_selected_server(get_sorted_servers().fav[1])
+		end
+		return true
+	end
+
 	if fields.btn_add_favorite then
 		serverlistmgr.add_favorite(find_selected_server())
 		return true
@@ -666,5 +946,6 @@ return {
 	caption = fgettext("Join Game"),
 	cbf_formspec = get_formspec,
 	cbf_button_handler = main_button_handler,
-	on_change = on_change
+	on_change = on_change,
+	lantern_layout = true,
 }

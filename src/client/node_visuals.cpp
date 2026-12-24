@@ -3,6 +3,7 @@
 // Copyright (C) 2025 cx384
 
 #include "node_visuals.h"
+#include <algorithm>
 
 #include "mesh.h"
 #include "shader.h"
@@ -385,6 +386,37 @@ void NodeVisuals::updateTextures(ContentFeatures &f, ITextureSource *tsrc,
 			minimap_color = tsrc->getTextureAverageColor(combined);
 		} else {
 			minimap_color = tsrc->getTextureAverageColor(tdef[0].name);
+		}
+	}
+
+	// Light color = glowing (brightest) part of the textures, so a lamp post
+	// with a dark frame gives off the color of its glass, not its average.
+	if (f.light_source > 0 && drawtype != NDT_AIRLIKE) {
+		std::vector<std::string> names;
+		for (u16 j = 0; j < 6; j++) {
+			for (const auto *n : {&tdef[j].name, &tdef_overlay[j].name})
+				if (!n->empty() && std::find(names.begin(), names.end(), *n) == names.end())
+					names.push_back(*n);
+		}
+		std::vector<video::SColor> glows;
+		u32 vmax = 0;
+		for (const auto &n : names) {
+			video::SColor c = tsrc->getTextureGlowColor(n);
+			glows.push_back(c);
+			vmax = std::max(vmax, c.getAlpha());
+		}
+		// average the tiles whose bright part is (nearly) the brightest
+		v3f acc;
+		u32 cnt = 0;
+		for (const auto &c : glows) {
+			if (vmax == 0 || c.getAlpha() * 10 < vmax * 9)
+				continue;
+			acc += v3f(c.getRed(), c.getGreen(), c.getBlue());
+			cnt++;
+		}
+		if (cnt > 0) {
+			acc /= cnt;
+			light_color = video::SColor(255, acc.X, acc.Y, acc.Z);
 		}
 	}
 

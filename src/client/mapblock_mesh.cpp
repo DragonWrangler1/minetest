@@ -3,6 +3,7 @@
 // Copyright (C) 2010-2013 celeron55, Perttu Ahola <celeron55@gmail.com>
 
 #include "mapblock_mesh.h"
+#include "settings.h"
 #include "CMeshBuffer.h"
 #include "client.h"
 #include "mapblock.h"
@@ -12,6 +13,7 @@
 #include "mesh.h"
 #include "minimap.h"
 #include "content_mapblock.h"
+#include "itemgroup.h"
 #include "util/tracy_wrapper.h"
 #include "client/meshgen/collector.h"
 #include "client/renderingengine.h"
@@ -396,6 +398,380 @@ void MapBlockBspTree::traverse(s32 node, v3f viewpoint, std::vector<s32> &output
 
 
 
+
+/*
+	Colored lights (enable_colored_lights)
+
+	Every vertex lit by artificial light gets the hue of the light sources
+	that reach it, baked when the mesh is built, so all lights in view are
+	colored (not just the nearest few). The vertex color already holds
+	light * node color, so the hue is packed into the length of the vertex
+	normal instead (see packVertexExtras below), decoded by the node shader,
+	which normalizes the normal anyway.
+*/
+
+v3f get_light_source_color(const ContentFeatures &f)
+{
+	// Explicit override via groups: light_r / light_g / light_b (0..255)
+	int r = itemgroup_get(f.groups, "light_r");
+	int g = itemgroup_get(f.groups, "light_g");
+	int b = itemgroup_get(f.groups, "light_b");
+	// Warm white (about 3500 K) for lamps that are white or grey in texture
+	const v3f warm(1.0f, 0.84f, 0.66f);
+	v3f c;
+	if (r > 0 || g > 0 || b > 0) {
+		c = v3f(r, g, b) / 255.0f;
+	} else if (f.visuals && (f.visuals->light_color.getAlpha() > 0 ||
+			f.visuals->minimap_color.getAlpha() > 0)) {
+		const bool glow = f.visuals->light_color.getAlpha() > 0;
+		const auto &mc = glow ? f.visuals->light_color : f.visuals->minimap_color;
+		c = v3f(mc.getRed(), mc.getGreen(), mc.getBlue()) / 255.0f;
+		float mx = std::max({c.X, c.Y, c.Z, 0.001f});
+		float mn = std::min({c.X, c.Y, c.Z});
+		float sat = (mx - mn) / mx;
+		c /= mx;
+		if (glow) {
+			// Brightest pixels of the texture (the glowing part): already
+			// saturated, and emitted light looks paler than the flame or
+			// glass it comes from.
+			c = v3f(1.0f, 1.0f, 1.0f) * 0.25f + c * 0.75f;
+		} else {
+			// Average texture color: muddy, push toward a saturated hue
+			float lum = c.X * 0.2126f + c.Y * 0.7152f + c.Z * 0.0722f;
+			c = v3f(lum, lum, lum) + (c - v3f(lum, lum, lum)) * 1.4f;
+			c.X = std::max(c.X, 0.0f); c.Y = std::max(c.Y, 0.0f); c.Z = std::max(c.Z, 0.0f);
+			c /= std::max({c.X, c.Y, c.Z, 0.001f});
+		}
+		// Washed-out textures (white lamps, grey lanterns) glow warm instead
+		// of white; strongly colored ones keep their own hue.
+		float keep = std::min(1.0f, std::max(0.0f, (sat - 0.12f) / 0.35f));
+		c = warm + (c - warm) * keep;
+	} else {
+		c = warm;
+	}
+	c.X = std::max(c.X, 0.0f); c.Y = std::max(c.Y, 0.0f); c.Z = std::max(c.Z, 0.0f);
+	float m = std::max({c.X, c.Y, c.Z, 0.001f});
+	return c / m;
+}
+
+namespace {
+struct TintSource {
+	v3f pos;    // node coordinates
+	f32 level;  // light_source (reach)
+	v3f color;
+};
+}
+
+/*
+	Packing (see decodeVertexExtras in the node vertex shader):
+	|n| = 1 + code / 2^19, code = 1 + (depth << 15 | r << 10 | g << 5 | b)
+	  r, g, b (5 bits): hue of the artificial light, all 0 = no tint,
+	                    all 31 = face of a light source (neutral light)
+	  depth (3 bits):   water above this vertex in nodes (0 = not under
+	                    water), for the caustics
+*/
+static inline void packVertexExtras(video::S3DVertex &v, const v3f &n, u32 rgb, u32 depth)
+{
+	if (rgb == 0 && depth == 0) {
+		v.Normal = n;
+		return;
+	}
+	u32 code = 1 + ((depth << 15) | rgb);
+	v.Normal = n * (1.0f + (f32)code / 524288.0f);
+}
+
+static void bakeVertexExtras(MeshMakeData *data, std::vector<PreMeshBuffer> *layers,
+		v3f origin_nodes, bool tint_lights, bool caustics)
+{
+	const NodeDefManager *ndef = data->m_nodedef;
+	VoxelManipulator &vm = data->m_vmanip;
+	const VoxelArea &area = vm.m_area;
+
+	// Collect light sources (and look for water) in the mesh area + margin
+	// (the voxel data covers one map block around the mesh, longer than any
+	// light reach).
+	std::vector<TintSource> sources;
+	std::vector<s8> is_source(ndef->size(), -1);
+	std::vector<s8> is_water(ndef->size(), -1);
+	std::vector<v3f> colors(ndef->size());
+	bool any_water = false;
+	auto water = [&] (content_t c) -> bool {
+		if (c >= is_water.size())
+			return false;
+		s8 &known = is_water[c];
+		if (known < 0) {
+			const ContentFeatures &f = ndef->get(c);
+			// clear liquids only: lava glows and has no caustics
+			known = f.isLiquid() && f.isLiquidRender() && f.light_source == 0 ? 1 : 0;
+		}
+		return known == 1;
+	};
+	for (s32 z = area.MinEdge.Z; z <= area.MaxEdge.Z; z++)
+	for (s32 y = area.MinEdge.Y; y <= area.MaxEdge.Y; y++) {
+		u32 i = area.index(area.MinEdge.X, y, z);
+		for (s32 x = area.MinEdge.X; x <= area.MaxEdge.X; x++, i++) {
+			if (vm.m_flags[i] & VOXELFLAG_NO_DATA)
+				continue;
+			content_t c = vm.m_data[i].getContent();
+			if (c == CONTENT_AIR || c == CONTENT_IGNORE || c >= is_source.size())
+				continue;
+			if (caustics && !any_water && water(c))
+				any_water = true;
+			if (!tint_lights)
+				continue;
+			s8 &known = is_source[c];
+			if (known < 0) {
+				const ContentFeatures &f = ndef->get(c);
+				known = f.light_source > 0 ? 1 : 0;
+				if (known)
+					colors[c] = get_light_source_color(f);
+			}
+			if (known)
+				sources.push_back({v3f(x, y, z), (f32)ndef->get(c).light_source,
+						colors[c]});
+		}
+	}
+
+	const v3s16 mesh_min = data->m_blockpos * MAP_BLOCKSIZE;
+	const v3s16 mesh_max = mesh_min + v3s16(data->m_side_length - 1);
+	// Drop sources that can't reach the mesh
+	sources.erase(std::remove_if(sources.begin(), sources.end(), [&] (const TintSource &s) {
+		f32 dx = std::max({mesh_min.X - s.pos.X, s.pos.X - mesh_max.X, 0.0f});
+		f32 dy = std::max({mesh_min.Y - s.pos.Y, s.pos.Y - mesh_max.Y, 0.0f});
+		f32 dz = std::max({mesh_min.Z - s.pos.Z, s.pos.Z - mesh_max.Z, 0.0f});
+		return dx + dy + dz > s.level + 1.0f;
+	}), sources.end());
+
+	auto round_pos = [] (const v3f &p) {
+		return v3s16(std::floor(p.X + 0.5f), std::floor(p.Y + 0.5f), std::floor(p.Z + 0.5f));
+	};
+
+	// Coloured light spread: every source floods its colour through the
+	// nodes that let light through, losing one level per node, exactly like
+	// the engine's own light. So the colour bends around corners, fills
+	// rooms and stops at walls; where pools meet, the stronger one wins per
+	// channel and the hues mix.
+	const u32 volume = area.getVolume();
+	std::vector<v3f> rgb_light;
+	if (tint_lights && !sources.empty()) {
+		rgb_light.assign(volume, v3f(0, 0, 0));
+		std::vector<s8> passes(ndef->size(), -1);
+		auto lets_light = [&] (content_t c) -> bool {
+			if (c == CONTENT_IGNORE || c >= passes.size())
+				return false;
+			s8 &known = passes[c];
+			if (known < 0) {
+				const ContentFeatures &f = ndef->get(c);
+				known = (f.light_propagates || f.sunlight_propagates) ? 1 : 0;
+			}
+			return known == 1;
+		};
+		std::vector<u8> dist(volume, 0xff);
+		std::vector<u32> touched, queue;
+		static const v3s16 dirs[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0},
+				{0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+		for (const TintSource &src : sources) {
+			v3s16 p0((s16)src.pos.X, (s16)src.pos.Y, (s16)src.pos.Z);
+			if (!area.contains(p0))
+				continue;
+			const s32 level = (s32)src.level;
+			for (u32 i : touched)
+				dist[i] = 0xff;
+			touched.clear();
+			queue.clear();
+			u32 i0 = area.index(p0);
+			dist[i0] = 0;
+			touched.push_back(i0);
+			queue.push_back(i0);
+			for (size_t qi = 0; qi < queue.size(); qi++) {
+				u32 i = queue[qi];
+				u8 d = dist[i];
+				f32 amount = (f32)(level - d);
+				v3f &l = rgb_light[i];
+				l.X = std::max(l.X, src.color.X * amount);
+				l.Y = std::max(l.Y, src.color.Y * amount);
+				l.Z = std::max(l.Z, src.color.Z * amount);
+				if (d + 1 >= level)
+					continue;
+				const v3s32 &ext = area.getExtent();
+				v3s16 p(area.MinEdge.X + (s16)(i % ext.X),
+						area.MinEdge.Y + (s16)((i / ext.X) % ext.Y),
+						area.MinEdge.Z + (s16)(i / ((u32)ext.X * ext.Y)));
+				for (const v3s16 &dir : dirs) {
+					v3s16 q = p + dir;
+					if (!area.contains(q))
+						continue;
+					u32 j = area.index(q);
+					if (dist[j] != 0xff || (vm.m_flags[j] & VOXELFLAG_NO_DATA))
+						continue;
+					// light enters walls (their faces get lit) but goes
+					// no further
+					dist[j] = d + 1;
+					touched.push_back(j);
+					if (lets_light(vm.m_data[j].getContent()))
+						queue.push_back(j);
+					else {
+						f32 a = (f32)(level - d - 1);
+						v3f &w = rgb_light[j];
+						w.X = std::max(w.X, src.color.X * a);
+						w.Y = std::max(w.Y, src.color.Y * a);
+						w.Z = std::max(w.Z, src.color.Z * a);
+					}
+				}
+			}
+		}
+	}
+
+	// Water depth (nodes of liquid from q up to the surface, max 7), 0 if q
+	// is not water, -1 if q is solid (doesn't count).
+	auto water_depth = [&] (v3s16 q) -> int {
+		if (!area.contains(q))
+			return -1;
+		const MapNode &mn = vm.getNodeRefUnsafe(q);
+		content_t c = mn.getContent();
+		if (c == CONTENT_IGNORE)
+			return -1;
+		if (!water(c)) {
+			const ContentFeatures &f = ndef->get(c);
+			return f.walkable && f.drawtype == NDT_NORMAL ? -1 : 0;
+		}
+		int d = 1;
+		for (v3s16 u = q + v3s16(0, 1, 0); d < 7 && area.contains(u); u.Y++) {
+			if (!water(vm.getNodeRefUnsafe(u).getContent()))
+				break;
+			d++;
+		}
+		return d;
+	};
+
+	const bool do_tint = tint_lights && !sources.empty();
+	const bool do_water = caustics && any_water;
+
+	for (int layer = 0; layer < MAX_TILE_LAYERS; layer++)
+	for (PreMeshBuffer &p : layers[layer]) {
+	const u8 mt = p.layer.material_type;
+	const bool liquid_layer = mt == TILE_MATERIAL_LIQUID_TRANSPARENT ||
+			mt == TILE_MATERIAL_WAVING_LIQUID_TRANSPARENT ||
+			mt == TILE_MATERIAL_LIQUID_OPAQUE || mt == TILE_MATERIAL_WAVING_LIQUID_OPAQUE ||
+			mt == TILE_MATERIAL_WAVING_LIQUID_BASIC;
+	for (video::S3DVertex &v : p.vertices) {
+		f32 nlen = v.Normal.getLength();
+		if (nlen < 1e-3f)
+			continue;
+		v3f n = v.Normal / nlen;
+		if (!do_tint && !do_water) {
+			v.Normal = n;
+			continue;
+		}
+		// A point just in front of the face, in node coordinates
+		v3f pt = v.Pos / BS + origin_nodes + n * 0.3f;
+
+		u32 depth = 0;
+		if (do_water && liquid_layer && n.Y > 0.3f) {
+			// Water surface: how much shore there is around this vertex
+			// (non-water nodes at the water level: the 4 around it count
+			// double, 4 more one node further out once), for the foam along
+			// the shore. Stored in the depth field: liquid surfaces are
+			// never under water themselves.
+			v3f below = pt - v3f(0.f, 0.6f, 0.f);
+			int shore = 0;
+			for (int k = 0; k < 4; k++) {
+				v3f o((k & 1) ? 0.45f : -0.45f, 0.f, (k & 2) ? 0.45f : -0.45f);
+				// (anything that is not water: the bank, or air where the
+				// water ends at an edge)
+				if (water_depth(round_pos(below + o)) <= 0)
+					shore += 2;
+				if (water_depth(round_pos(below + o * 3.2f)) <= 0)
+					shore += 1;
+			}
+			depth = std::min(shore, 7);
+		} else if (do_water && !liquid_layer) {
+			// Average over the 4 nodes around the vertex in the face plane
+			// (solid ones don't count), so a pool floor is covered right
+			// into its corners and the effect fades out at the shore.
+			v3f t1 = std::fabs(n.Y) > 0.7f ? v3f(1, 0, 0) : v3f(0, 1, 0);
+			v3f t2 = n.crossProduct(t1);
+			t2.normalize();
+			t1 = t2.crossProduct(n);
+			int sum = 0, count = 0;
+			for (int k = 0; k < 4; k++) {
+				v3f o = t1 * ((k & 1) ? 0.45f : -0.45f) + t2 * ((k & 2) ? 0.45f : -0.45f);
+				int d = water_depth(round_pos(pt + o));
+				if (d >= 0) {
+					sum += d;
+					count++;
+				}
+			}
+			if (count > 0)
+				depth = core::clamp((sum + count / 2) / count, 0, 7);
+		}
+
+		u32 rgb = 0;
+		if (do_tint) {
+			v3s16 q = round_pos(pt);
+			// Artificial light that actually arrives here
+			f32 actual = 0;
+			if (area.contains(q)) {
+				const MapNode &mn = vm.getNodeRefUnsafe(q);
+				if (mn.getContent() != CONTENT_IGNORE) {
+					const ContentFeatures &f = ndef->get(mn);
+					actual = mn.getLight(LIGHTBANK_NIGHT, f.getLightingFlags());
+					if (f.light_source > actual)
+						actual = f.light_source;
+				}
+			}
+			if (actual > 0) {
+				// Faces of a light source itself are not tinted: its texture
+				// already shows the glow (and a lamp's frame should keep its
+				// own color)
+				bool on_source = false;
+				v3s16 qs = round_pos(v.Pos / BS + origin_nodes - n * 0.3f);
+				if (area.contains(qs)) {
+					content_t c = vm.getNodeRefUnsafe(qs).getContent();
+					on_source = c < is_source.size() && is_source[c] == 1;
+				}
+				if (on_source) {
+					// pure white = "emissive face": the shader lights it with
+					// neutral, even light so the texture shows its true colors
+					rgb = (31 << 10) | (31 << 5) | 31;
+				} else {
+					// coloured light around the vertex: the node in front of
+					// the face and its neighbours in the face plane (smooth
+					// gradients, like smooth lighting)
+					v3f tint(0, 0, 0);
+					f32 wsum = 0;
+					v3f t1 = std::fabs(n.Y) > 0.7f ? v3f(1, 0, 0) : v3f(0, 1, 0);
+					v3f t2 = n.crossProduct(t1);
+					t2.normalize();
+					t1 = t2.crossProduct(n);
+					for (int k = 0; k < 4; k++) {
+						v3f o = t1 * ((k & 1) ? 0.45f : -0.45f) + t2 * ((k & 2) ? 0.45f : -0.45f);
+						v3s16 qn = round_pos(pt + o);
+						if (!area.contains(qn))
+							continue;
+						const v3f &l = rgb_light[area.index(qn)];
+						tint += l;
+						wsum += std::max({l.X, l.Y, l.Z});
+					}
+					(void)actual;
+					if (wsum > 0) {
+						tint /= wsum;
+						tint /= std::max({tint.X, tint.Y, tint.Z, 0.001f});
+						u32 r = core::clamp((s32)std::lround(tint.X * 31.0f), 0, 31);
+						u32 g = core::clamp((s32)std::lround(tint.Y * 31.0f), 0, 31);
+						u32 b = core::clamp((s32)std::lround(tint.Z * 31.0f), 0, 31);
+						if (r == 31 && g == 31 && b == 31)
+							b = 30; // pure white is reserved for emissive faces
+						rgb = (r << 10) | (g << 5) | b;
+					}
+				}
+			}
+		}
+		packVertexExtras(v, n, rgb, depth);
+	}
+	}
+}
+
 /*
 	PartialMeshBuffer
 */
@@ -502,6 +878,21 @@ MapBlockMesh::MapBlockMesh(Client *client, MeshMakeData *data):
 
 	m_bounding_radius = std::sqrt(collector.m_bounding_radius_sq);
 
+	// Colored lights and water caustics: per-vertex data packed into the
+	// normals (needs shaders)
+	static const bool colored_lights = g_settings->getBool("enable_colored_lights");
+	// (weather on surfaces needs the water depth too: no snow under water)
+	// (and the water surface the shore distance for the foam)
+	static const bool caustics = g_settings->getBool("enable_water_caustics") ||
+			g_settings->getBool("enable_weather_surfaces") ||
+			g_settings->getBool("enable_water_reflections");
+	if (colored_lights || caustics) {
+		ZoneScopedN("bakeVertexExtras");
+		bakeVertexExtras(data, collector.prebuffers.data(),
+				intToFloat(mesh_grid.getMeshPos(data->m_blockpos) * MAP_BLOCKSIZE, 1),
+				colored_lights, caustics);
+	}
+
 	for (int layer = 0; layer < MAX_TILE_LAYERS; layer++) {
 		scene::SMesh *mesh = static_cast<scene::SMesh *>(m_mesh[layer].get());
 
@@ -530,6 +921,19 @@ MapBlockMesh::MapBlockMesh(Client *client, MeshMakeData *data):
 				material.MaterialType = m_shdrsrc->getShaderInfo(
 						p.layer.shader_id).material;
 				p.layer.applyMaterialOptions(material, layer);
+			}
+
+			// With screen-space reflections, translucent liquids don't write
+			// depth so the depth buffer keeps the ground below the surface,
+			// which the water shader uses for depth-based absorption.
+			// (transparent triangles are depth-sorted anyway)
+			if (data->m_enable_water_reflections && (
+					p.layer.material_type == TILE_MATERIAL_LIQUID_TRANSPARENT ||
+					p.layer.material_type == TILE_MATERIAL_WAVING_LIQUID_TRANSPARENT)) {
+				static const bool ssr = g_settings->getBool("enable_ssr") &&
+						g_settings->getBool("enable_post_processing");
+				if (ssr)
+					material.ZWriteEnable = video::EZW_OFF;
 			}
 
 			// Handle crack

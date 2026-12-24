@@ -33,6 +33,54 @@ VARYING_ float nightRatio;
 // Color of the light emitted by the light sources.
 const vec3 artificialLight = vec3(1.04, 1.04, 1.04);
 VARYING_ float vIDiff;
+#ifdef ENABLE_NATURAL_LIGHTING
+// Voxel sky light level at the object (0..1)
+VARYING_ float vSkyLevel;
+#endif
+
+#ifdef ENABLE_WARM_LIGHTING
+// Moon strength 0..1 (altitude, 0 when hidden), set by the client.
+uniform float moonLight;
+// How much of this vertex's light is moonlight (0 = day or artificial light).
+VARYING_ float vMoonlight;
+
+vec3 normalizePeak(vec3 c, float peak)
+{
+	return c * (peak / max(max(c.r, c.g), max(c.b, 1e-3)));
+}
+
+float getNightFactor(vec3 day)
+{
+	return 1.0 - smoothstep(0.18, 0.5, dot(day, vec3(0.2126, 0.7152, 0.0722)));
+}
+
+// Fraction of the light that is moonlight (drives scotopic desaturation).
+float getMoonlightShare(vec3 sky, vec3 lamp, vec3 day)
+{
+	const vec3 lw = vec3(0.2126, 0.7152, 0.0722);
+	float s = dot(sky, lw);
+	return getNightFactor(day) * s / max(s + dot(lamp, lw), 1e-4);
+}
+
+// Same moonlit night sky light as the nodes shader, so entities match the map.
+vec3 getSkyLight(vec3 day)
+{
+	float moonPeak = mix(0.13, 0.32, moonLight);
+	vec3 moon = normalizePeak(vec3(0.68, 0.78, 1.0),
+		max(moonPeak, max(day.r, max(day.g, day.b))));
+	return mix(day, moon, getNightFactor(day));
+}
+
+// Warm fire light (like the nodes shader, without per-light colors).
+vec3 getArtificialLight(float level)
+{
+	vec3 warm = mix(vec3(1.0, 0.64, 0.40), vec3(1.0, 0.93, 0.85), smoothstep(0.05, 0.85, level));
+	return normalizePeak(warm, 1.04);
+}
+#else
+#define getSkyLight(day) (day)
+#define getArtificialLight(level) artificialLight
+#endif
 
 #ifdef USE_SKINNING
 layout (std140) uniform JointMatrices {
@@ -144,8 +192,20 @@ void main(void)
 
 	// The alpha gives the ratio of sunlight in the incoming light.
 	nightRatio = 1.0 - color.a;
-	color.rgb = color.rgb * (color.a * dayLight.rgb +
-		nightRatio * artificialLight.rgb) * 2.0;
+#ifdef ENABLE_NATURAL_LIGHTING
+	vSkyLevel = color.a * clamp(max(color.r, max(color.g, color.b)) * 2.0, 0.0, 1.0);
+#endif
+	vec3 skyLight = color.a * getSkyLight(dayLight.rgb);
+#ifdef ENABLE_WARM_LIGHTING
+	// Eye adaptation: near lamps the dim moonlight fades, so lamp light stays
+	// warm and colorful instead of being washed out by the blue.
+	skyLight *= 1.0 - 0.7 * smoothstep(0.0, 0.6, nightRatio) * getNightFactor(dayLight.rgb);
+#endif
+	vec3 lampLight = nightRatio * getArtificialLight(max(color.r, max(color.g, color.b)) * 2.0);
+	color.rgb = color.rgb * (skyLight + lampLight) * 2.0;
+#ifdef ENABLE_WARM_LIGHTING
+	vMoonlight = getMoonlightShare(skyLight, lampLight, dayLight.rgb);
+#endif
 	color.a = 1.0;
 
 	// Emphase blue a bit in darker places

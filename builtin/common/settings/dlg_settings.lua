@@ -506,119 +506,17 @@ local function build_page_components(page)
 end
 
 
-local formspec_show_hack = false
-
-
-local function get_formspec(dialogdata)
-	local page_id = dialogdata.page_id or "accessibility"
-	local page = filtered_page_by_id[page_id]
-
-	local extra_h = 1 -- not included in tabsize.height
-	local tabsize = {
-		width = core.settings:get_bool("touch_gui") and 16.5 or 15.5,
-		height = core.settings:get_bool("touch_gui") and (10 - extra_h) or 12,
-	}
-
-	local scrollbar_w = core.settings:get_bool("touch_gui") and 0.6 or 0.4
-
-	local left_pane_width = core.settings:get_bool("touch_gui") and 4.5 or 4.25
-	local left_pane_padding = 0.25
-	local search_width = left_pane_width + scrollbar_w - (0.75 * 2)
-
-	local back_w = 3
-	local checkbox_w = (tabsize.width - back_w - 2*0.2) / 2
-	local show_technical_names = core.settings:get_bool("show_technical_names")
-	local show_advanced = core.settings:get_bool("show_advanced")
-
-	formspec_show_hack = not formspec_show_hack
-
-	local fs = {
-		"formspec_version[6]",
-		"size[", tostring(tabsize.width), ",", tostring(tabsize.height + extra_h), "]",
-		core.settings:get_bool("touch_gui") and "padding[0.01,0.01]" or "",
-		"bgcolor[#0000]",
-
-		-- HACK: this is needed to allow resubmitting the same formspec
-		formspec_show_hack and " " or "",
-
-		"box[0,0;", tostring(tabsize.width), ",", tostring(tabsize.height), ";#0000008C]",
-
-		("button[0,%f;%f,0.8;back;%s]"):format(
-				tabsize.height + 0.2, back_w,
-				-- TRANSLATORS: Button text to go back
-				fgettext("Back")),
-
-		("box[%f,%f;%f,0.8;#0000008C]"):format(
-			back_w + 0.2, tabsize.height + 0.2, checkbox_w),
-		("checkbox[%f,%f;show_technical_names;%s;%s]"):format(
-			back_w + 2*0.2, tabsize.height + 0.6,
-			-- TRANSLATORS: Checkbox that toggles displaying the technical setting names
-			fgettext("Show technical names"), tostring(show_technical_names)),
-
-		("box[%f,%f;%f,0.8;#0000008C]"):format(
-			back_w + 2*0.2 + checkbox_w, tabsize.height + 0.2, checkbox_w),
-		("checkbox[%f,%f;show_advanced;%s;%s]"):format(
-			back_w + 3*0.2 + checkbox_w, tabsize.height + 0.6,
-			fgettext("Show advanced settings"), tostring(show_advanced)),
-
-		"field[0.25,0.25;", tostring(search_width), ",0.75;search_query;;",
-			core.formspec_escape(dialogdata.query or ""), "]",
-		"field_enter_after_edit[search_query;true]",
-		"field_close_on_enter[search_query;false]", -- for pause menu env
-		"container[", tostring(search_width + 0.25), ", 0.25]",
-			"image_button[0,0;0.75,0.75;", core.formspec_escape(defaulttexturedir .. "search.png"), ";search;]",
-			"image_button[0.75,0;0.75,0.75;", core.formspec_escape(defaulttexturedir .. "clear.png"), ";search_clear;]",
-			"tooltip[search;", fgettext("Search"), "]",
-			-- TRANSLATORS: Tooltip of a button that clears input
-			"tooltip[search_clear;", fgettext("Clear"), "]",
-		"container_end[]",
-		("scroll_container[0.25,1.25;%f,%f;leftscroll;vertical;0.1;0]"):format(
-			left_pane_width, tabsize.height - 1.5),
-		"style_type[button;border=false;bgcolor=#3333]",
-		"style_type[button:hover;border=false;bgcolor=#6663]",
-	}
-
-	local y = 0
-	local last_section = nil
-	for _, other_page in ipairs(filtered_pages) do
-		if other_page.section ~= last_section then
-			fs[#fs + 1] = ("label[0.1,%f;%s]"):format(
-				y + 0.41, core.colorize("#ff0", fgettext(other_page.section)))
-			last_section = other_page.section
-			y = y + 0.82
-		end
-		fs[#fs + 1] = ("box[0,%f;%f,0.8;%s]"):format(
-			y, left_pane_width-left_pane_padding, other_page.id == page_id and "#467832FF" or "#3339")
-		fs[#fs + 1] = ("button[0,%f;%f,0.8;page_%s;%s]")
-			:format(y, left_pane_width-left_pane_padding, other_page.id, fgettext(other_page.title))
-		y = y + 0.82
-	end
-
-	if #filtered_pages == 0 then
-		fs[#fs + 1] = "label[0.1,0.41;"
-		-- TRANSLATORS: No search results
-		fs[#fs + 1] = fgettext("No results")
-		fs[#fs + 1] = "]"
-	end
-
-	fs[#fs + 1] = "scroll_container_end[]"
-
-	if y >= tabsize.height - 1.25 then
-		fs[#fs + 1] = ("scrollbar[%f,1.25;%f,%f;vertical;leftscroll;%f]"):format(
-				left_pane_width + 0.25, scrollbar_w, tabsize.height - 1.5, dialogdata.leftscroll or 0)
-	end
-
-	fs[#fs + 1] = "style_type[button;border=;bgcolor=]"
-
+-- Renders the components of the current page into a scroll container
+-- at x, y with the given width and height (scrollbar to the right of it).
+local function add_page_components(fs, dialogdata, page, x, y0, right_pane_width, height, scrollbar_w, ctx)
 	if not dialogdata.components then
 		dialogdata.components = page and build_page_components(page) or {}
 	end
 
-	local right_pane_width = tabsize.width - left_pane_width - 0.375 - 2*scrollbar_w - 0.25
-	fs[#fs + 1] = ("scroll_container[%f,0;%f,%f;rightscroll;vertical;0.1;0.25]"):format(
-			tabsize.width - right_pane_width - scrollbar_w, right_pane_width, tabsize.height)
+	fs[#fs + 1] = ("scroll_container[%f,%f;%f,%f;rightscroll;vertical;0.1;0.25]"):format(
+			x, y0, right_pane_width, height)
 
-	y = 0.25
+	local y = 0.25
 	for i, comp in ipairs(dialogdata.components) do
 		fs[#fs + 1] = ("container[0,%f]"):format(y)
 
@@ -630,7 +528,10 @@ local function get_formspec(dialogdata)
 			avail_w = math.min(avail_w, comp.max_w)
 		end
 
-		local comp_fs, used_h = comp:get_formspec(avail_w)
+		if ctx then
+			ctx.full_w = right_pane_width - 0.25 - (comp.full_width and 0 or 1.4)
+		end
+		local comp_fs, used_h = comp:get_formspec(avail_w, ctx)
 		fs[#fs + 1] = comp_fs
 
 		fs[#fs + 1] = "style_type[image_button;border=false;padding=]"
@@ -705,10 +606,413 @@ local function get_formspec(dialogdata)
 
 	fs[#fs + 1] = "scroll_container_end[]"
 
-	if y >= tabsize.height then
-		fs[#fs + 1] = ("scrollbar[%f,0;%f,%f;vertical;rightscroll;%f]"):format(
-				tabsize.width - scrollbar_w, scrollbar_w, tabsize.height, dialogdata.rightscroll or 0)
+	if y >= height then
+		fs[#fs + 1] = ("scrollbar[%f,%f;%f,%f;vertical;rightscroll;%f]"):format(
+				x + right_pane_width, y0, scrollbar_w, height, dialogdata.rightscroll or 0)
 	end
+end
+
+local formspec_show_hack = false
+
+
+--------------------------------------------------------------------------------
+-- "lantern" UI theme (main menu only): full-window layout with the page list
+-- on the left and, on graphics pages, quality presets on the right.
+
+local function use_lantern_layout()
+	local lt = rawget(_G, "lantern")
+	return INIT == "mainmenu" and lt ~= nil and lt.enabled()
+end
+
+local B = function(v) return v and "true" or "false" end
+local function preset(low, medium, high, ultra)
+	return { low, medium, high, ultra }
+end
+
+-- Settings changed by the quality presets: { setting = { low, medium, high, ultra } }
+local quality_settings = {
+	viewing_range              = preset("100", "160", "200", "300"),
+	leaves_style               = preset("simple", "fancy", "fancy", "fancy"),
+	translucent_liquids        = preset(B(false), B(true), B(true), B(true)),
+	enable_waving_leaves       = preset(B(false), B(true), B(true), B(true)),
+	enable_waving_plants       = preset(B(false), B(true), B(true), B(true)),
+	enable_waving_water        = preset(B(false), B(false), B(true), B(true)),
+	enable_dynamic_shadows     = preset(B(false), B(false), B(true), B(true)),
+	shadow_map_max_distance    = preset(nil, nil, "140", "210"),
+	shadow_map_texture_size    = preset(nil, nil, "2048", "4096"),
+	shadow_filters             = preset(nil, nil, "1", "2"),
+	shadow_map_color           = preset(nil, nil, B(false), B(true)),
+	cloud_style                = preset("blocky", "volumetric", "volumetric", "volumetric"),
+	volumetric_clouds_quality  = preset(nil, "low", "medium", "high"),
+	enable_natural_lighting    = preset(B(false), B(true), B(true), B(true)),
+	enable_colored_lights      = preset(B(false), B(true), B(true), B(true)),
+	enable_warm_lighting       = preset(B(false), B(true), B(true), B(true)),
+	tone_mapping               = preset(B(false), B(true), B(true), B(true)),
+	enable_translucent_foliage = preset(B(false), B(true), B(true), B(true)),
+	enable_auto_materials      = preset(B(false), B(true), B(true), B(true)),
+	enable_night_sky           = preset(B(false), B(true), B(true), B(true)),
+	enable_weather_surfaces    = preset(B(false), B(true), B(true), B(true)),
+	enable_underwater_effects  = preset(B(false), B(true), B(true), B(true)),
+	enable_water_caustics      = preset(B(false), B(true), B(true), B(true)),
+	enable_water_reflections   = preset(B(false), B(false), B(true), B(true)),
+	enable_ssr                 = preset(B(false), B(false), B(true), B(true)),
+	enable_water_refraction    = preset(B(false), B(false), B(true), B(true)),
+	enable_bloom               = preset(B(false), B(false), B(true), B(true)),
+	enable_volumetric_lighting = preset(B(false), B(false), B(true), B(true)),
+	enable_taa                 = preset(B(false), B(false), B(true), B(true)),
+	enable_ssao                = preset(B(false), B(false), B(false), B(true)),
+	enable_parallax            = preset(B(false), B(false), B(false), B(true)),
+}
+
+local quality_levels = {
+	{ fgettext_ne("Low"), fgettext_ne("Fast. Plain lighting, blocky clouds.") },
+	{ fgettext_ne("Medium"), fgettext_ne("Coloured light, soft clouds, night sky.") },
+	{ fgettext_ne("High"), fgettext_ne("Shadows, reflections, light shafts.") },
+	{ fgettext_ne("Ultra"), fgettext_ne("Everything, incl. ambient occlusion.") },
+}
+
+local function current_value(name)
+	local info = get_setting_info(name)
+	return core.settings:get(name) or (info and info.default)
+end
+
+local function same_value(a, b)
+	if a == b then
+		return true
+	end
+	local na, nb = tonumber(a), tonumber(b)
+	return na ~= nil and na == nb
+end
+
+-- Returns the index of the active preset, or nil for a custom mix
+local function detect_quality()
+	for level = 1, #quality_levels do
+		local match = true
+		for name, values in pairs(quality_settings) do
+			local want = values[level]
+			if want ~= nil and get_setting_info(name) and
+					not same_value(current_value(name), want) then
+				match = false
+				break
+			end
+		end
+		if match then
+			return level
+		end
+	end
+	return nil
+end
+
+local function apply_quality(level)
+	for name, values in pairs(quality_settings) do
+		local want = values[level]
+		if want ~= nil and get_setting_info(name) then
+			core.settings:set(name, want)
+		end
+	end
+end
+
+-- 0..1, how heavy the enabled graphics settings are
+local function current_cost()
+	local sum, max = 0, 0
+	for name, cost in pairs(component_funcs.setting_cost) do
+		local info = get_setting_info(name)
+		if info then
+			max = max + cost
+			local v = current_value(name)
+			if info.type == "bool" then
+				if core.is_yes(v) then
+					sum = sum + cost
+				end
+			elseif info.type == "enum" then
+				local idx = table.indexof(info.values, v)
+				if idx > 1 then
+					sum = sum + cost * (idx - 1) / (#info.values - 1)
+				end
+			end
+		end
+	end
+	return max > 0 and sum / max or 0
+end
+
+local graphics_pages = {
+	graphics_and_audio_graphics = true,
+	graphics_and_audio_effects = true,
+}
+
+local function get_formspec_lantern(dialogdata)
+	local C = lantern.colors
+	local page_id = dialogdata.page_id or "accessibility"
+	local page = filtered_page_by_id[page_id]
+	local show_presets = graphics_pages[page_id] ~= nil
+
+	local W, H, px = lantern.get_screen(25, 11.5)
+	local scrollbar_w = core.settings:get_bool("touch_gui") and 0.6 or 0.4
+	local M = 0.6
+	local NW = 5.2
+	local char_w = lantern.text_width("a", px)
+
+	formspec_show_hack = not formspec_show_hack
+
+	local fs = {
+		("formspec_version[6]size[%f,%f,false]padding[0,0]position[0.5,0.5]anchor[0.5,0.5]"):format(W, H),
+		"bgcolor[#0B0C10E6;true]",
+		formspec_show_hack and " " or "",
+		("box[0,0;%f,%f;#0E1015F2]box[%f,0;0.02,%f;#FFFFFF10]"):format(M + NW + M, H, M + NW + M, H),
+		-- Buttons without their own style (e.g. "Set") get the glass look
+		("style_type[button;border=false;bgimg=%s;bgimg_middle=10;padding=-10;textcolor=%s]"):format(
+				lantern.tex("lantern_button.png"), C.text),
+		("style_type[button:hovered;bgimg=%s]"):format(lantern.tex("lantern_button_hovered.png")),
+		("style_type[button:pressed;bgimg=%s]"):format(lantern.tex("lantern_button_pressed.png")),
+	}
+	local function add(...)
+		for _, v in ipairs({...}) do
+			fs[#fs + 1] = v
+		end
+	end
+
+	-- Navigation: back, title, search
+	local back_pad = math.floor(0.95 * px)
+	add(("image[%f,%f;0.45,0.45;%s]"):format(M + 0.25, M + 0.15, lantern.tex("lantern_icon_back.png")),
+		lantern.button_style("back", "nav", "halign=left;textcolor=" .. C.muted, back_pad),
+		("button[%f,%f;%f,0.75;back;%s]"):format(M, M, NW, fgettext("Back to menu")),
+		lantern.heading(M + 0.1, M + 1.45, fgettext("Settings"), 1.8))
+
+	local sy = M + 2.2
+	add(lantern.panel(M, sy, NW, 0.8, "lantern_glass.png"),
+		("style[search_query;border=false;textcolor=%s]"):format(C.text),
+		("field[%f,%f;%f,0.8;search_query;;%s]"):format(M + 0.15, sy, NW - 1.6,
+				core.formspec_escape(dialogdata.query or "")),
+		"field_enter_after_edit[search_query;true]",
+		"field_close_on_enter[search_query;false]",
+		"style[search,search_clear;border=false;bgimg=;padding=4]",
+		("image_button[%f,%f;0.6,0.6;%s;search;]"):format(M + NW - 1.35, sy + 0.1, lantern.tex("search.png")),
+		("image_button[%f,%f;0.6,0.6;%s;search_clear;]"):format(M + NW - 0.7, sy + 0.1, lantern.tex("clear.png")),
+		"tooltip[search;", fgettext("Search"), "]",
+		"tooltip[search_clear;", fgettext("Clear"), "]")
+
+	-- Page list
+	local ly = sy + 1.1
+	local lh = H - ly - M - 1.2
+	add(("scroll_container[%f,%f;%f,%f;leftscroll;vertical;0.1;0]"):format(M, ly, NW, lh))
+	local y = 0
+	local last_section = nil
+	local item_h = 0.68
+	for _, other_page in ipairs(filtered_pages) do
+		if other_page.section ~= last_section then
+			if last_section ~= nil or y > 0 then
+				y = y + 0.15
+			end
+			add(lantern.caption(0.15, y + 0.3, core.formspec_escape(fgettext_ne(other_page.section):upper())))
+			last_section = other_page.section
+			y = y + 0.6
+		end
+		local name = "page_" .. other_page.id
+		local selected = other_page.id == page_id
+		add(lantern.button_style(name, selected and "nav_selected" or "nav",
+				"halign=left" .. (selected and ";font=bold" or ""), math.floor(0.35 * px)),
+			("button[0,%f;%f,%f;%s;%s]"):format(y, NW - 0.1, item_h, name, fgettext(other_page.title)))
+		y = y + item_h + 0.06
+	end
+	if #filtered_pages == 0 then
+		add("label[0.15,0.35;", fgettext("No results"), "]")
+	end
+	add("scroll_container_end[]")
+	if y >= lh then
+		add(("scrollbar[%f,%f;%f,%f;vertical;leftscroll;%f]"):format(M + NW + 0.05, ly,
+				scrollbar_w * 0.6, lh, dialogdata.leftscroll or 0))
+	end
+
+	-- Bottom of the navigation: display options
+	local by = H - M - 0.95
+	add(("box[%f,%f;%f,0.02;#FFFFFF14]"):format(M, by - 0.15, NW),
+		("checkbox[%f,%f;show_technical_names;%s;%s]"):format(M + 0.1, by + 0.2,
+				fgettext("Show technical names"), tostring(core.settings:get_bool("show_technical_names"))),
+		("checkbox[%f,%f;show_advanced;%s;%s]"):format(M + 0.1, by + 0.7,
+				fgettext("Show advanced settings"), tostring(core.settings:get_bool("show_advanced"))))
+
+	-- Content
+	local x0 = M + NW + M + 0.8
+	local RW = show_presets and 6.2 or 0
+	local cw = math.min(15, W - x0 - M - (show_presets and (RW + 0.7) or 0))
+	local section = page and page.section
+	if section then
+		add(lantern.caption(x0, M + 0.25, core.formspec_escape(fgettext_ne(section):upper())))
+	end
+	add(lantern.heading(x0, M + 0.85, page and fgettext(page.title) or "", 2.0))
+
+	local cy = M + 1.5
+	add("scrollbaroptions[arrows=hide]")
+	add_page_components(fs, dialogdata, page, x0 - 0.15, cy, cw - scrollbar_w, H - cy - 0.2,
+			scrollbar_w, { lantern = true, px = px, char_w = char_w })
+	-- the components set their own styles; restore the glass button style
+	add(("style_type[button;bgimg=%s]"):format(lantern.tex("lantern_button.png")))
+
+	-- Quality presets
+	if show_presets then
+		local rx = W - M - RW
+		local ry = M + 1.5
+		local quality = detect_quality()
+		local rows_h = #quality_levels * 1.2
+		local ph = 0.8 + rows_h + 0.3 + 2.0
+		add(lantern.panel(rx, ry, RW, ph),
+			lantern.caption(rx + 0.35, ry + 0.45, fgettext("QUALITY PRESET")))
+		local qy = ry + 0.8
+		for i, level in ipairs(quality_levels) do
+			local name = "quality_" .. i
+			local sel = quality == i
+			add(lantern.button_style(name, sel and "primary" or "secondary",
+					"halign=left" .. (sel and ";font=bold" or ""), math.floor(0.3 * px)),
+				("button[%f,%f;%f,0.6;%s;%s]"):format(rx + 0.3, qy, 2.0, name, fgettext(level[1])),
+				("style_type[label;font_size=*0.85;textcolor=%s]label[%f,%f;%s]style_type[label;font_size=;textcolor=]"):format(
+						sel and C.amber_light or C.muted, rx + 0.3, qy + 0.85, fgettext(level[2])))
+			qy = qy + 1.2
+		end
+		if not quality then
+			add(("style_type[label;font_size=*0.85;textcolor=%s]label[%f,%f;%s]style_type[label;font_size=;textcolor=]"):format(
+					C.amber_light, rx + 2.5, ry + 1.1, fgettext("Custom mix")))
+		end
+
+		-- Cost meter
+		local my = qy + 0.2
+		local cost = current_cost()
+		add(("box[%f,%f;%f,0.02;#FFFFFF14]"):format(rx + 0.3, my - 0.15, RW - 0.6),
+			lantern.caption(rx + 0.35, my + 0.25, fgettext("PERFORMANCE COST")))
+		local segs = 10
+		local filled = math.max(1, math.floor(cost * segs + 0.5))
+		local sw = (RW - 0.6 - (segs - 1) * 0.06) / segs
+		for i = 1, segs do
+			local col = i > filled and "#FFFFFF1F" or (i <= 4 and C.cyan or (i <= 7 and C.amber_light or C.amber))
+			add(("box[%f,%f;%f,0.16;%s]"):format(rx + 0.3 + (i - 1) * (sw + 0.06), my + 0.6, sw, col))
+		end
+		local words = cost < 0.25 and fgettext("Light") or cost < 0.5 and fgettext("Moderate") or
+				cost < 0.75 and fgettext("Heavy") or fgettext("Very heavy")
+		add(("label[%f,%f;%s]"):format(rx + 0.3, my + 1.1, words),
+			("style_type[label;font_size=*0.85;textcolor=%s]label[%f,%f;%s]style_type[label;font_size=;textcolor=]"):format(
+				C.dim, rx + 0.3, my + 1.55, fgettext("Each setting can still be changed on its own.")))
+	end
+
+	return table.concat(fs)
+end
+
+
+local function get_formspec(dialogdata)
+	if use_lantern_layout() then
+		return get_formspec_lantern(dialogdata)
+	end
+
+	local page_id = dialogdata.page_id or "accessibility"
+	local page = filtered_page_by_id[page_id]
+
+	local extra_h = 1 -- not included in tabsize.height
+	local tabsize = {
+		width = core.settings:get_bool("touch_gui") and 16.5 or 15.5,
+		height = core.settings:get_bool("touch_gui") and (10 - extra_h) or 12,
+	}
+
+	local scrollbar_w = core.settings:get_bool("touch_gui") and 0.6 or 0.4
+
+	local left_pane_width = core.settings:get_bool("touch_gui") and 4.5 or 4.25
+	local left_pane_padding = 0.25
+	local search_width = left_pane_width + scrollbar_w - (0.75 * 2)
+
+	local back_w = 3
+	local checkbox_w = (tabsize.width - back_w - 2*0.2) / 2
+	local show_technical_names = core.settings:get_bool("show_technical_names")
+	local show_advanced = core.settings:get_bool("show_advanced")
+
+	formspec_show_hack = not formspec_show_hack
+
+	-- "lantern" UI theme colors (see ui_theme setting)
+	local lantern_ui = core.settings:get("ui_theme") ~= "classic"
+	local col_bg = lantern_ui and "#0C0E12CC" or "#0000008C"
+	local col_section = lantern_ui and "#F2A541" or "#ff0"
+	local col_page = lantern_ui and "#FFFFFF0D" or "#3339"
+	local col_page_selected = lantern_ui and "#F2A54140" or "#467832FF"
+
+	local fs = {
+		"formspec_version[6]",
+		"size[", tostring(tabsize.width), ",", tostring(tabsize.height + extra_h), "]",
+		core.settings:get_bool("touch_gui") and "padding[0.01,0.01]" or "",
+		"bgcolor[#0000]",
+
+		-- HACK: this is needed to allow resubmitting the same formspec
+		formspec_show_hack and " " or "",
+
+		"box[0,0;", tostring(tabsize.width), ",", tostring(tabsize.height), ";", col_bg, "]",
+
+		("button[0,%f;%f,0.8;back;%s]"):format(
+				tabsize.height + 0.2, back_w,
+				-- TRANSLATORS: Button text to go back
+				fgettext("Back")),
+
+		("box[%f,%f;%f,0.8;" .. col_bg .. "]"):format(
+			back_w + 0.2, tabsize.height + 0.2, checkbox_w),
+		("checkbox[%f,%f;show_technical_names;%s;%s]"):format(
+			back_w + 2*0.2, tabsize.height + 0.6,
+			-- TRANSLATORS: Checkbox that toggles displaying the technical setting names
+			fgettext("Show technical names"), tostring(show_technical_names)),
+
+		("box[%f,%f;%f,0.8;" .. col_bg .. "]"):format(
+			back_w + 2*0.2 + checkbox_w, tabsize.height + 0.2, checkbox_w),
+		("checkbox[%f,%f;show_advanced;%s;%s]"):format(
+			back_w + 3*0.2 + checkbox_w, tabsize.height + 0.6,
+			fgettext("Show advanced settings"), tostring(show_advanced)),
+
+		"field[0.25,0.25;", tostring(search_width), ",0.75;search_query;;",
+			core.formspec_escape(dialogdata.query or ""), "]",
+		"field_enter_after_edit[search_query;true]",
+		"field_close_on_enter[search_query;false]", -- for pause menu env
+		"container[", tostring(search_width + 0.25), ", 0.25]",
+			"image_button[0,0;0.75,0.75;", core.formspec_escape(defaulttexturedir .. "search.png"), ";search;]",
+			"image_button[0.75,0;0.75,0.75;", core.formspec_escape(defaulttexturedir .. "clear.png"), ";search_clear;]",
+			"tooltip[search;", fgettext("Search"), "]",
+			-- TRANSLATORS: Tooltip of a button that clears input
+			"tooltip[search_clear;", fgettext("Clear"), "]",
+		"container_end[]",
+		("scroll_container[0.25,1.25;%f,%f;leftscroll;vertical;0.1;0]"):format(
+			left_pane_width, tabsize.height - 1.5),
+		lantern_ui and "style_type[button;border=false;bgcolor=#0000]" or
+				"style_type[button;border=false;bgcolor=#3333]",
+		lantern_ui and "style_type[button:hover;border=false;bgcolor=#FFF2]" or
+				"style_type[button:hover;border=false;bgcolor=#6663]",
+	}
+
+	local y = 0
+	local last_section = nil
+	for _, other_page in ipairs(filtered_pages) do
+		if other_page.section ~= last_section then
+			fs[#fs + 1] = ("label[0.1,%f;%s]"):format(
+				y + 0.41, core.colorize(col_section, fgettext(other_page.section)))
+			last_section = other_page.section
+			y = y + 0.82
+		end
+		fs[#fs + 1] = ("box[0,%f;%f,0.8;%s]"):format(
+			y, left_pane_width-left_pane_padding, other_page.id == page_id and col_page_selected or col_page)
+		fs[#fs + 1] = ("button[0,%f;%f,0.8;page_%s;%s]")
+			:format(y, left_pane_width-left_pane_padding, other_page.id, fgettext(other_page.title))
+		y = y + 0.82
+	end
+
+	if #filtered_pages == 0 then
+		fs[#fs + 1] = "label[0.1,0.41;"
+		-- TRANSLATORS: No search results
+		fs[#fs + 1] = fgettext("No results")
+		fs[#fs + 1] = "]"
+	end
+
+	fs[#fs + 1] = "scroll_container_end[]"
+
+	if y >= tabsize.height - 1.25 then
+		fs[#fs + 1] = ("scrollbar[%f,1.25;%f,%f;vertical;leftscroll;%f]"):format(
+				left_pane_width + 0.25, scrollbar_w, tabsize.height - 1.5, dialogdata.leftscroll or 0)
+	end
+
+	fs[#fs + 1] = "style_type[button;border=;bgcolor=]"
+
+	local right_pane_width = tabsize.width - left_pane_width - 0.375 - 2*scrollbar_w - 0.25
+	add_page_components(fs, dialogdata, page, tabsize.width - right_pane_width - scrollbar_w, 0,
+			right_pane_width, tabsize.height, scrollbar_w)
 
 	return table.concat(fs, "")
 end
@@ -782,6 +1086,15 @@ local function buttonhandler(this, fields)
 
 		dialogdata.page_id = update_filtered_pages("")
 		return true
+	end
+
+	for i = 1, 4 do
+		if fields["quality_" .. i] then
+			apply_quality(i)
+			write_settings_early()
+			dialogdata.components = nil
+			return true
+		end
 	end
 
 	for _, page in ipairs(all_pages) do

@@ -79,5 +79,18 @@ struct Lighting
 	float bloom_radius {1.0f};
 	v3f shadow_direction;
 
+	/// Weather as seen on surfaces (all 0..1, set by mods; rendering only)
+	struct Weather {
+		float wetness = 0.0f;   // surfaces darkened and glossy from rain
+		float puddles = 0.0f;   // standing water on flat ground
+		float snow = 0.0f;      // snow cover on upward faces
+		float rain = 0.0f;      // current rain (rain curtains under clouds)
+		float lightning = 0.0f; // flash brightness (set briefly)
+		// Climate at the player (biome heat and humidity, same scale as
+		// the mapgen's: about 0..100). Drives morning mist and fog.
+		float heat = 50.0f;
+		float humidity = 50.0f;
+	} weather;
+
 	StaticLighting static_;
 };

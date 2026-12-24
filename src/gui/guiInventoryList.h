@@ -56,6 +56,9 @@ public:
 		video::SColor slotbg_h = video::SColor(255, 192, 192, 192);
 		irr_ptr<video::ITexture> slotbgimg_n;
 		irr_ptr<video::ITexture> slotbgimg_h;
+		// "lantern" UI theme: rounded slot shape (tinted by slotbg_n/_h).
+		// Only used when no slot border and no slot images are set.
+		irr_ptr<video::ITexture> slot_mask;
 	};
 
 	GUIInventoryList(gui::IGUIEnvironment *env,

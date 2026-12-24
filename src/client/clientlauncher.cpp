@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (C) 2010-2013 celeron55, Perttu Ahola <celeron55@gmail.com>
 
+#include "gui/guiTheme.h"
 #include "gui/mainmenumanager.h"
 #include "clouds.h"
 #include "gui/touchcontrols.h"
@@ -17,6 +18,7 @@
 #include "gui/guiEngine.h"
 #include "fontengine.h"
 #include "clientlauncher.h"
+#include "gui/guiTheme.h"
 #include "version.h"
 #include "renderingengine.h"
 #include "settings.h"
@@ -126,7 +128,15 @@ bool ClientLauncher::run(const GameParams &game_params, const Settings &cmd_args
 	init_input();
 
 	guienv = m_rendering_engine->get_gui_env();
+	{
+		// Remember the skin's own defaults so "classic" can restore them
+		gui::IGUISkin *skin = guienv->getSkin();
+		m_classic_skin[2] = skin->getColor(gui::EGDC_TOOLTIP_BACKGROUND);
+		m_classic_skin[3] = skin->getColor(gui::EGDC_TOOLTIP);
+		m_classic_skin[4] = skin->getColor(gui::EGDC_SCROLLBAR);
+	}
 	config_guienv();
+	g_settings->registerChangedCallback("ui_theme", setting_changed_callback, this);
 	g_settings->registerChangedCallback("dpi_change_notifier", setting_changed_callback, this);
 	g_settings->registerChangedCallback("display_density_factor", setting_changed_callback, this);
 	g_settings->registerChangedCallback("gui_scaling", setting_changed_callback, this);
@@ -186,7 +196,7 @@ bool ClientLauncher::run(const GameParams &game_params, const Settings &cmd_args
 		!g_gamecallback->shutdown_requested) {
 		// Set the window caption
 		auto driver_name = m_rendering_engine->getVideoDriver()->getName();
-		std::string caption = std::string(PROJECT_NAME_C) +
+		std::string caption = std::string(PROJECT_DISPLAY_NAME) +
 			" " + g_version_hash +
 			" [" + gettext("Main Menu") + "]" +
 			" [" + driver_name + "]";
@@ -348,15 +358,32 @@ void ClientLauncher::config_guienv()
 {
 	gui::IGUISkin *skin = guienv->getSkin();
 
+	gui_theme::update();
+
 	skin->setColor(gui::EGDC_WINDOW_SYMBOL, video::SColor(255, 255, 255, 255));
 	skin->setColor(gui::EGDC_BUTTON_TEXT, video::SColor(255, 255, 255, 255));
 	skin->setColor(gui::EGDC_3D_LIGHT, video::SColor(0, 0, 0, 0));
-	skin->setColor(gui::EGDC_3D_HIGH_LIGHT, video::SColor(255, 30, 30, 30));
 	skin->setColor(gui::EGDC_3D_SHADOW, video::SColor(255, 0, 0, 0));
-	skin->setColor(gui::EGDC_HIGH_LIGHT, video::SColor(255, 70, 120, 50));
 	skin->setColor(gui::EGDC_HIGH_LIGHT_TEXT, video::SColor(255, 255, 255, 255));
-	skin->setColor(gui::EGDC_EDITABLE, video::SColor(255, 128, 128, 128));
-	skin->setColor(gui::EGDC_FOCUSED_EDITABLE, video::SColor(255, 96, 134, 49));
+	if (gui_theme::isLantern()) {
+		// Smoked glass with an amber accent. Only defaults: formspec styling
+		// (style[], bgcolor[], listcolors[], ...) still takes precedence.
+		skin->setColor(gui::EGDC_3D_HIGH_LIGHT, video::SColor(215, 14, 16, 21));
+		skin->setColor(gui::EGDC_HIGH_LIGHT, video::SColor(255, 150, 96, 32));
+		skin->setColor(gui::EGDC_EDITABLE, video::SColor(255, 30, 32, 37));
+		skin->setColor(gui::EGDC_FOCUSED_EDITABLE, video::SColor(255, 46, 44, 42));
+		skin->setColor(gui::EGDC_TOOLTIP_BACKGROUND, video::SColor(240, 16, 18, 23));
+		skin->setColor(gui::EGDC_TOOLTIP, video::SColor(255, 243, 241, 236));
+		skin->setColor(gui::EGDC_SCROLLBAR, video::SColor(160, 8, 10, 14));
+	} else {
+		skin->setColor(gui::EGDC_3D_HIGH_LIGHT, video::SColor(255, 30, 30, 30));
+		skin->setColor(gui::EGDC_HIGH_LIGHT, video::SColor(255, 70, 120, 50));
+		skin->setColor(gui::EGDC_EDITABLE, video::SColor(255, 128, 128, 128));
+		skin->setColor(gui::EGDC_FOCUSED_EDITABLE, video::SColor(255, 96, 134, 49));
+		skin->setColor(gui::EGDC_TOOLTIP_BACKGROUND, m_classic_skin[2]);
+		skin->setColor(gui::EGDC_TOOLTIP, m_classic_skin[3]);
+		skin->setColor(gui::EGDC_SCROLLBAR, m_classic_skin[4]);
+	}
 
 	float density = rangelim(g_settings->getFloat("gui_scaling"), 0.5f, 20) *
 		RenderingEngine::getDisplayDensity();

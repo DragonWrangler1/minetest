@@ -14,6 +14,7 @@
 #include "irrlicht_changes/static_text.h"
 #include "porting.h"
 #include "StyleSpec.h"
+#include "guiTheme.h"
 #include "util/numeric.h"
 
 
@@ -44,6 +45,7 @@ GUIButton::GUIButton(IGUIEnvironment* environment, IGUIElement* parent,
 	}
 	StaticText = gui::StaticText::add(Environment, Text.c_str(), core::rect<s32>(0,0,rectangle.getWidth(),rectangle.getHeight()), false, false, this, id);
 	StaticText->setTextAlignment(EGUIA_CENTER, EGUIA_CENTER);
+	LanternPane = gui_theme::isLantern();
 	// END PATCH
 }
 
@@ -258,7 +260,25 @@ void GUIButton::draw()
 	IGUISkin *skin = Environment->getSkin();
 	// END PATCH
 
-	if (DrawBorder)
+	if (DrawBorder && LanternPane)
+	{
+		const char *texname = "lantern_button.png";
+		if (Pressed)
+			texname = "lantern_button_pressed.png";
+		else if (hovered)
+			texname = "lantern_button_hovered.png";
+		video::ITexture *tex = gui_theme::getTexture(TSrc, texname);
+		if (tex) {
+			s32 margin = std::max(1.0f, skin->getScale()) * 8.0f;
+			gui_theme::drawNineSlice(driver, tex, AbsoluteRect, 10, margin,
+					&AbsoluteClippingRect, isEnabled() ? video::SColor(0xFFFFFFFF)
+					: video::SColor(140, 255, 255, 255));
+		} else {
+			skin->drawColored3DButtonPaneStandard(this, AbsoluteRect,
+					&AbsoluteClippingRect, Colors);
+		}
+	}
+	else if (DrawBorder)
 	{
 		if (!Pressed)
 		{
@@ -708,11 +728,24 @@ void GUIButton::setFromStyle(const StyleSpec& style)
 		}
 	}
 
+	LanternPane = gui_theme::isLantern() &&
+			!style.isNotDefault(StyleSpec::BGCOLOR) &&
+			!style.isNotDefault(StyleSpec::BGIMG);
+
 	if (style.isNotDefault(StyleSpec::TEXTCOLOR)) {
 		setOverrideColor(style.getColor(StyleSpec::TEXTCOLOR));
 	} else {
 		setOverrideColor(video::SColor(255,255,255,255));
 		OverrideColorEnabled = false;
+	}
+	{
+		const std::string halign = style.get(StyleSpec::HALIGN, "center");
+		EGUI_ALIGNMENT a = EGUIA_CENTER;
+		if (halign == "left")
+			a = EGUIA_UPPERLEFT;
+		else if (halign == "right")
+			a = EGUIA_LOWERRIGHT;
+		StaticText->setTextAlignment(a, EGUIA_CENTER);
 	}
 	setNotClipped(style.getBool(StyleSpec::NOCLIP, false));
 	setDrawBorder(style.getBool(StyleSpec::BORDER, true));

@@ -49,7 +49,7 @@ return {
 		local version = core.get_version()
 
 		local hypertext = {
-			"<tag name=heading color=#ff0>",
+			lantern.enabled() and "<tag name=heading color=#F2A541>" or "<tag name=heading color=#ff0>",
 			"<tag name=gray color=#aaa>",
 		}
 
@@ -86,7 +86,7 @@ return {
 			"image[1,0.5;3.4,3.4;", core.formspec_escape(logofile), "]",
 			"style_type[label;valign=center;halign=center;font=mono,bold;font_size=*1.1]",
 			"label[0.1,4;5.4,0.6;",
-			core.formspec_escape(version.project .. " " .. version.string), "]",
+			core.formspec_escape((version.display_name or version.project) .. " " .. version.string), "]",
 			"style_type[button_url;border=false;textcolor=#4cd9f9]",
 			"button_url[1.5,4.6;2.5,0.5;homepage;luanti.org;https://www.luanti.org/]"
 		}

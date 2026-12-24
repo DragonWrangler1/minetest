@@ -41,6 +41,12 @@ VARYING_ vec3 vNormal;
 // cameraOffset + worldPosition (for large coordinates the limits of float
 // precision must be considered).
 VARYING_ vec3 worldPosition;
+
+#ifdef ENABLE_PLANAR_REFLECTIONS
+// x > 0.5 while the scene is drawn mirrored for the water reflection:
+// drop everything below the water level y (BS, relative to cameraOffset)
+uniform vec2 reflClip;
+#endif
 VARYING_ lowp vec4 varColor;
 CENTROID_ VARYING_ mediump vec2 varTexCoord;
 #ifdef USE_ARRAY_TEXTURE
@@ -49,7 +55,54 @@ flat VARYING_ uint varTexLayer;
 VARYING_ highp vec3 eyeVec;
 VARYING_ float nightRatio;
 
+#ifdef ENABLE_WARM_LIGHTING
+// How much of this fragment's light is moonlight (see vertex shader).
+VARYING_ float vMoonlight;
+#endif
+
 VARYING_ float vIDiff;
+
+#ifdef ENABLE_NATURAL_LIGHTING
+// Direct sunlight after the atmosphere (white at noon, golden near the
+// horizon); a = how much the sun lights the world (0 at night).
+uniform vec4 sunLightColor;
+// Ambient light from the sky dome above / bounced off the ground below
+uniform vec3 skyLightUp;
+uniform vec3 skyLightDown;
+// Direction towards the sun (also when the sun disc is hidden)
+uniform vec3 sunLightDirection;
+// Voxel sky light level (0..1) without the baked face shading
+VARYING_ float vSkyLevel;
+
+// Natural daylight on a surface, relative to the classic baked lighting
+// (which is multiplied by `baked`, the fake per-face shade).
+// occlusion: 0 = in the sun, 1 = in shadow (shadowColor = light passing
+// through translucent casters), gate: how well the voxel light says the
+// surface can see the sun, amount: how much of the light is daylight.
+vec3 naturalLight(vec3 n, float baked, float occlusion, vec3 shadowColor, float gate,
+		float amount)
+{
+	if (amount <= 0.0)
+		return vec3(1.0);
+	bool hasNormal = dot(n, n) > 1e-4;
+	vec3 nn = hasNormal ? normalize(n) : vec3(0.0, 1.0, 0.0);
+	// surfaces without a normal (plants) are lit from all sides
+	float ndl = hasNormal ? max(dot(nn, sunLightDirection), 0.0) : 0.55;
+
+	// Hemisphere ambient: blue sky light from above, warm light bounced off
+	// the sunlit ground from below.
+	vec3 ambient = mix(skyLightDown, skyLightUp, nn.y * 0.5 + 0.5);
+	// deep under overhangs the sky is barely seen: more neutral bounce light
+	ambient = mix(vec3(dot(ambient, vec3(0.2126, 0.7152, 0.0722))), ambient,
+		smoothstep(0.25, 0.9, vSkyLevel));
+
+	vec3 direct = sunLightColor.rgb * (ndl * gate);
+	direct *= mix(vec3(1.0), shadowColor, occlusion);
+
+	vec3 light = (ambient + direct) / max(baked, 0.3);
+	return mix(vec3(1.0), light, amount);
+}
+#endif
 
 #ifdef ENABLE_DYNAMIC_SHADOWS
 
@@ -367,6 +420,10 @@ float getShadow(sampler2D shadowsampler, vec2 smTexCoord, float realDistance)
 
 void main(void)
 {
+#ifdef ENABLE_PLANAR_REFLECTIONS
+	if (reflClip.x > 0.5 && worldPosition.y < reflClip.y + 0.05)
+		discard;
+#endif
 	vec2 uv = varTexCoord.st;
 
 #ifdef USE_ARRAY_TEXTURE
@@ -386,7 +443,17 @@ void main(void)
 #endif
 
 	vec4 col = vec4(base.rgb * varColor.rgb, 1.0);
+
+#ifdef ENABLE_WARM_LIGHTING
+	// Moonlit (scotopic) vision: texture colors fade towards grey under the
+	// blue moonlight, so the whole landscape reads as moonlit instead of black.
+	col.rgb = mix(col.rgb, dot(base.rgb, vec3(0.2126, 0.7152, 0.0722)) * varColor.rgb,
+		vMoonlight * 0.7);
+#endif
 	col.rgb *= vIDiff;
+#ifdef ENABLE_NATURAL_LIGHTING
+	bool naturalDone = false;
+#endif
 
 #ifdef ENABLE_DYNAMIC_SHADOWS
 	if (f_shadow_strength > 0.0) {
@@ -433,6 +500,20 @@ void main(void)
 			shadow_color = mix(vec3(0.0), shadow_color, min(cosLight, self_shadow_cutoff_cosine)/self_shadow_cutoff_cosine);
 		}
 
+#ifdef ENABLE_NATURAL_LIGHTING
+		{
+			// Natural daylight, like the nodes shader
+			float amount = sunLightColor.a * (1.0 - adjusted_night_ratio);
+			float occl = 0.0;
+			if (dot(-v_LightDirection, sunLightDirection) > 0.9 && adj_shadow_strength > 0.0)
+				occl = shadow_int * clamp(0.5 + 1.5 * f_shadow_strength, 0.0, 1.0) *
+					f_adj_shadow_strength / adj_shadow_strength;
+			col.rgb *= naturalLight(vNormal, vIDiff, clamp(occl, 0.0, 1.0),
+				shadow_color, smoothstep(0.45, 0.85, vSkyLevel), amount);
+			shadow_int *= 1.0 - amount;
+			naturalDone = true;
+		}
+#endif
 		shadow_int *= f_adj_shadow_strength;
 
 		// calculate fragment color from components:
@@ -441,6 +522,14 @@ void main(void)
 				(1.0 - adjusted_night_ratio) * ( // natural light
 						col.rgb * (1.0 - shadow_int * (1.0 - shadow_color) * (1.0 - shadow_tint)) +  // filtered texture color
 						dayLight * shadow_color * shadow_int);                 // reflected filtered sunlight/moonlight
+	}
+#endif
+
+#ifdef ENABLE_NATURAL_LIGHTING
+	if (!naturalDone) {
+		col.rgb *= naturalLight(vNormal, vIDiff, 0.0, vec3(0.0),
+			smoothstep(0.84, 0.98, vSkyLevel),
+			sunLightColor.a * (1.0 - pow(max(nightRatio, 0.0), 0.6)));
 	}
 #endif
 

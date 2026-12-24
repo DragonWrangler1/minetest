@@ -116,6 +116,8 @@ public:
 
 	video::SColor getTextureAverageColor(const std::string &name);
 
+	video::SColor getTextureGlowColor(const std::string &name);
+
 	core::dimension2du getTextureDimensions(const std::string &image);
 
 	void setImageCaching(bool enabled);
@@ -649,6 +651,23 @@ video::SColor TextureSource::getTextureAverageColor(const std::string &name)
 		return {0, 0, 0, 0};
 
 	video::SColor c = imageAverageColor(image);
+	image->drop();
+
+	return c;
+}
+
+video::SColor TextureSource::getTextureGlowColor(const std::string &name)
+{
+	assert(std::this_thread::get_id() == m_main_thread);
+	if (name.empty())
+		return {0, 0, 0, 0};
+
+	std::set<std::string> unused;
+	auto *image = getOrGenerateImage(name, unused);
+	if (!image)
+		return {0, 0, 0, 0};
+
+	video::SColor c = imageGlowColor(image);
 	image->drop();
 
 	return c;

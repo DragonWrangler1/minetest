@@ -330,6 +330,11 @@ video::SColor encode_light(LightPair light, u8 emissive_light);
 // Compute light at node
 u16 getInteriorLight(MapNode n, s32 increment, const NodeDefManager *ndef);
 
+struct ContentFeatures;
+/// Color of the light a light-emitting node gives off (brightest channel = 1).
+/// Uses the groups light_r/light_g/light_b when set, else the node's color.
+v3f get_light_source_color(const ContentFeatures &f);
+
 /*!
  * Returns the sunlight's color from the current
  * day-night ratio.

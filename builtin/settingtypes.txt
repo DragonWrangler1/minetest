@@ -623,6 +623,57 @@ enable_3d_clouds (3D clouds) bool true
 #   Requires: enable_3d_clouds
 soft_clouds (Soft clouds) bool false
 
+#    Cloud rendering style.
+#    - blocky: classic voxel clouds.
+#    - volumetric: realistic raymarched clouds with sun and moon lighting,
+#      silver linings, sunset colors and soft shadows. Driven by the same
+#      server cloud parameters (density, height, thickness, speed, colors).
+#    Changing between the styles at runtime works, but switching to
+#    volumetric only takes effect after rejoining.
+#
+#    Requires: enable_post_processing
+cloud_style (Cloud style) enum blocky blocky,volumetric
+
+#    Quality of the volumetric clouds: number of raymarching steps and the
+#    resolution they are rendered at.
+#    - low: quarter resolution, 20 steps
+#    - medium: third resolution, 32 steps
+#    - high: half resolution, 56 steps
+#
+#    Requires: enable_post_processing
+volumetric_clouds_quality (Volumetric clouds quality) enum medium low,medium,high
+
+#    Volumetric clouds cast soft shadows on the landscape.
+#
+#    Requires: enable_post_processing
+volumetric_cloud_shadows (Volumetric cloud shadows) bool true
+
+#    How much the volumetric cloud cover varies across the sky and over time:
+#    clear patches, fair-weather puffs, towering cumulus and overcast sheets,
+#    plus a thin high cirrus layer. 0 gives a uniform cloud field at the
+#    server's density.
+#
+#    Requires: enable_post_processing
+volumetric_clouds_variation (Volumetric clouds variation) float 1.0 0.0 1.0
+
+#    How often giant cumulus clouds form: a few huge cauliflower towers
+#    rising several times higher than the rest of the cloud layer. They
+#    build up and dissolve over time.
+#    0 disables them (and their small rendering cost).
+#
+#    Requires: enable_post_processing
+volumetric_clouds_towers (Giant cumulus clouds) float 0.4 0.0 1.0
+
+#    Mist and low cloud that settle in the landscape: over rivers and lakes
+#    and in valleys around dawn, and as a cloud band clinging to mountain
+#    slopes. Burns off during the morning. How much there is depends on the
+#    climate (biome heat and humidity, sent by the server): humid, mild
+#    places get thick fog, deserts hardly any.
+#    Works with any cloud style. 0 disables it.
+#
+#    Requires: enable_post_processing
+ground_fog (Morning mist and mountain fog) float 1.0 0.0 2.0
+
 [**Filtering and Antialiasing]
 
 #    Use mipmaps when scaling textures. May slightly increase performance,
@@ -669,6 +720,14 @@ fsaa (Anti-aliasing scale) enum 2 2,4,8,16
 #
 #    Requires: enable_post_processing
 fxaa (Fast approximate antialiasing) bool false
+
+#    Temporal anti-aliasing: combines several frames, each rendered with a
+#    tiny sub-pixel offset, into one stable image. Removes the shimmering of
+#    thin details (leaves, fences, far blocks, water glints) when moving and
+#    smooths all edges. Moving things can look slightly soft.
+#
+#    Requires: enable_post_processing
+enable_taa (Temporal antialiasing) bool true
 
 [**Occlusion Culling]
 
@@ -815,6 +874,15 @@ enable_post_processing (Enable Post Processing) bool true
 #    Requires: enable_post_processing
 tone_mapping (Filmic tone mapping) bool false
 
+#    Tone curve used when tone mapping is enabled.
+#    uncharted2: Hable's filmic curve (classic look).
+#    aces: ACES filmic approximation, applied to the HDR scene before clamping.
+#    Keeps bright highlights (sun glints, bloom) from clipping and gives a
+#    more photographic contrast.
+#
+#    Requires: enable_post_processing, tone_mapping
+tone_mapping_operator (Tone mapping operator) enum uncharted2 uncharted2,aces
+
 #    Enable automatic exposure correction
 #    When enabled, the post-processing engine will
 #    automatically adjust to the brightness of the scene,
@@ -859,10 +927,143 @@ enable_volumetric_lighting (Volumetric Lighting) bool false
 #   Requires: enable_dynamic_shadows
 enable_translucent_foliage (Translucent foliage) bool false
 
-#   When enabled, liquid reflections are simulated.
+#   Light sources glow in their own color: torches orange, lamps warm,
+#   colored crystals and lamps in their texture's hue (or the color set by
+#   the node groups light_r, light_g, light_b). The color is baked into the
+#   world mesh, so every light in view is colored.
+#   Mostly visible at night and underground; daylight washes it out.
+enable_colored_lights (Colored lights) bool false
+
+#   Firelight falls off from warm white near the source to deep amber at the
+#   edge of its reach, and nights are lit by cool blue moonlight instead of
+#   being grey or black.
+enable_warm_lighting (Warm firelight and moonlight) bool false
+
+#   Film-like color grading: warm highlights, cool shadows, gentle contrast
+#   curve and a soft vignette.
 #
-#   Requires: enable_waving_water, enable_dynamic_shadows
+#   Requires: enable_post_processing
+enable_cinematic_grade (Cinematic color grading) bool false
+
+#   When enabled, liquid reflections are simulated: a fresnel-weighted
+#   reflection of the sky, a sun/moon glint and animated ripples.
+#   With dynamic shadows the glint is shadowed.
 enable_water_reflections (Liquid reflections) bool false
+
+#   Sunlight focused by the waves draws moving bright patterns (caustics) on
+#   the floor and walls under clear water. Fades with depth, follows the sun
+#   and only appears where daylight reaches.
+enable_water_caustics (Water caustics) bool false
+
+#    Materials worked out from each block texture (no texture pack needed):
+#    the pixel art gets relief that catches the light, and bright or
+#    speckled pixels (ores, metal, quartz, glass) glint in the sun.
+#
+#    Requires: enable_shaders
+enable_auto_materials (Block materials: relief and shine) bool true
+
+#    Shows the weather that the server's weather mod reports on surfaces:
+#    wet, glossy ground and puddles in rain, snow cover, lightning flashes.
+#    Has no effect on servers without such a mod.
+#
+#    Requires: enable_shaders
+enable_weather_surfaces (Weather on surfaces) bool true
+
+#    Under water, light fades with distance (reds first) and sunlight comes
+#    down in shafts, instead of a flat colour overlay. With post-processing,
+#    this also covers objects and the sky, the sunbeams follow the light
+#    refracted by the surface, and the sky is only seen through a circle
+#    straight above (Snell's window).
+#
+#    Requires: enable_shaders
+enable_underwater_effects (Underwater fog and light shafts) bool true
+
+#    Things under water look bent by the waves on the surface.
+#
+#    Requires: enable_water_reflections
+enable_water_refraction (Water refraction) bool true
+
+#    Realistic night sky: a Milky Way, stars that differ in brightness and
+#    colour and twinkle, and a moon that goes through phases (moonlit
+#    nights are brighter at full moon).
+#
+#    Requires: enable_shaders
+enable_night_sky (Milky Way, twinkling stars, moon phases) bool true
+
+#    In very dark places colours fade and turn a little blue, as the eye
+#    sees at night.
+#
+#    Requires: enable_shaders, enable_post_processing
+enable_night_vision (Night vision) bool true
+
+#    Parallax: darker pixels of the texture look carved in (mortar between
+#    bricks, gaps in cobblestone). Costs some GPU time.
+#
+#    Requires: enable_auto_materials
+enable_parallax (Block materials: parallax depth) bool false
+
+#   Reflect the world (terrain, buildings, trees, clouds) in water using
+#   screen-space reflections, and make shallow water clearer than deep water.
+#   Uses a copy of the previous frame, so the cost is low and only paid on
+#   water pixels. Falls back to the sky where nothing is hit.
+#
+#   Requires: enable_water_reflections, enable_post_processing
+enable_ssr (Screen-space reflections) bool true
+
+#    Draws the scene a second time, mirrored at the level of the water in
+#    view, so that water also reflects what is off screen and the sides of
+#    nodes facing away from you. Water at other levels keeps the
+#    screen-space reflections. Costs about a second scene render.
+#
+#    Requires: enable_ssr
+enable_planar_reflections (Planar water reflections) bool true
+
+#    Resolution of the planar water reflections, relative to the screen.
+#
+#    Requires: enable_planar_reflections
+planar_reflection_resolution (Planar reflection resolution) float 0.5 0.25 1.0
+
+#   Screen-space ambient occlusion: darkens creases, contact points and
+#   the area under plants and objects. Computed at half resolution.
+#
+#   Requires: enable_post_processing
+enable_ssao (Ambient occlusion, SSAO) bool false
+
+#   Strength of the screen-space ambient occlusion.
+#
+#   Requires: enable_post_processing, enable_ssao
+ssao_strength (Ambient occlusion strength) float 1.0 0.0 2.0
+
+#   More natural daylight: blocks are lit by the same sun and sky colours as
+#   the clouds. Faces turned to the sun get warm directional light (golden at
+#   sunrise/sunset), faces in shade and shadows are filled by blue sky light
+#   instead of plain grey, and the voxel sunlight fades out more gradually
+#   under overhangs, trees and in cave mouths (bounce light feel).
+#   Works best with dynamic shadows; without them, the voxel sunlight is
+#   used to tell which surfaces see the sun.
+enable_natural_lighting (Natural sky lighting) bool false
+
+#   Shadow intensity used when the server (game) never sets one with
+#   player:set_lighting(). 0 keeps the classic behaviour (no shadows unless
+#   the game enables them). Anything the server sets always takes priority.
+#
+#   Requires: enable_dynamic_shadows
+shadow_default_intensity (Default shadow intensity) float 0.0 0.0 1.0
+
+#   Volumetric light (god rays) strength used when the server (game) never
+#   sets one with player:set_lighting(). 0 keeps the classic behaviour.
+#
+#   Requires: enable_volumetric_lighting
+volumetric_light_default_strength (Default volumetric light strength) float 0.0 0.0 1.0
+
+#   Convenience switch for a "shader pack" look: turns on natural sky
+#   lighting, and unless you set them yourself, uses 0.5 as the default
+#   shadow intensity, 0.2 as the default volumetric light strength and a 25 degree
+#   tilted sun path (shadow_sky_body_orbit_tilt).
+#   Values set by the server (game) still take priority.
+#   Dynamic shadows, bloom, volumetric clouds etc. still need to be enabled
+#   separately (they cost more performance).
+shader_pack_look (Shader pack look) bool false
 
 [*Audio]
 
@@ -926,6 +1127,13 @@ menu_clouds (Clouds in menu) bool true
 #    Choose theme colors for the main menu background.
 menu_theme (Menu theme) enum light dark,light
 
+#    Look of the user interface.
+#    "lantern": dark smoked-glass panels with an amber accent, a redesigned
+#    main menu and hotbar. Only affects elements that games and servers
+#    don't style themselves.
+#    "classic": the traditional look.
+ui_theme (UI theme) enum lantern lantern,classic
+
 [**HUD]
 
 #    Modifies the size of the HUD elements.
@@ -944,6 +1152,11 @@ show_block_bounds_radius_near (Block bounds HUD radius) int 4 0 1000
 #    Maximum proportion of current window to be used for hotbar.
 #    Useful if there's something to be displayed right or left of hotbar.
 hud_hotbar_max_width (Maximum hotbar width) float 1.0 0.001 1.0
+
+#    Show a small panel with the time of day and your position in the
+#    top-left corner, and a compass strip at the top of the screen.
+#    The position is only shown when the server allows basic debug info.
+hud_info_panel (Info panel and compass) bool false
 
 [**Chat]
 
@@ -1143,6 +1356,11 @@ chat_message_limit_trigger_kick (Chat message kick threshold) int 50 1 65535
 #    Examples:
 #    72 = 20min, 360 = 4min, 1 = 24hour, 0 = day/night/whatever stays unchanged.
 time_speed (Time speed) int 72 0
+
+#    Tell clients the climate (biome heat and humidity) where each player is,
+#    for rendering effects like morning mist. Disable it if a mod sets the
+#    `heat` and `humidity` of the lighting weather itself.
+enable_climate_lighting (Send climate to clients) bool true
 
 #    Time of day when a new world is started, in millihours (0-23999).
 world_start_time (World start time) [world_creation] int 6125 0 23999

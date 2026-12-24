@@ -408,6 +408,8 @@ protected:
 	bool m_bgnonfullscreen;
 	bool m_bgfullscreen;
 	video::SColor m_bgcolor;
+	// true if no bgcolor[] color was given (lantern theme draws a glass panel)
+	bool m_bgcolor_is_default = true;
 	video::SColor m_fullscreen_bgcolor;
 	video::SColor m_default_tooltip_bgcolor;
 	video::SColor m_default_tooltip_color;

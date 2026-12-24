@@ -5,6 +5,7 @@
 #include "client/renderingengine.h"
 #include "client/shader.h"
 #include "clouds.h"
+#include "client/render/volumetric_clouds.h"
 #include "constants.h"
 #include "util/numeric.h"
 #include "irrlicht_changes/printing.h"
@@ -44,10 +45,15 @@ Clouds::Clouds(scene::ISceneManager* mgr, IShaderSource *ssrc,
 
 	m_params = SkyboxDefaults::getCloudDefaults();
 
+	// The menu clouds never use the volumetric renderer
+	m_publish_volumetric = mgr != g_menucloudsmgr;
+
 	readSettings();
 	g_settings->registerChangedCallback("enable_3d_clouds",
 		&cloud_3d_setting_changed, this);
 	g_settings->registerChangedCallback("soft_clouds",
+		&cloud_3d_setting_changed, this);
+	g_settings->registerChangedCallback("cloud_style",
 		&cloud_3d_setting_changed, this);
 
 	updateBox();
@@ -70,6 +76,9 @@ Clouds::~Clouds()
 
 void Clouds::OnRegisterSceneNode()
 {
+	if (m_publish_volumetric)
+		getVolumetricCloudState().visible = IsVisible;
+
 	if(IsVisible)
 	{
 		SceneManager->registerNodeForRendering(this, scene::ESNRP_TRANSPARENT);
@@ -372,6 +381,10 @@ void Clouds::render()
 	if (SceneManager->getSceneNodeRenderPass() != scene::ESNRP_TRANSPARENT)
 		return;
 
+	// Drawn by the post-processing pipeline instead
+	if (m_publish_volumetric && getVolumetricCloudState().active())
+		return;
+
 #if 0
 	{ // proof that m_box is correct
 		video::SMaterial tmp;
@@ -442,9 +455,40 @@ void Clouds::update(const v3f &camera_p, const video::SColorf &color_diffuse)
 	m_color.b = core::clamp(color_diffuse.b * bright.b, ambient.b, 1.0f);
 	m_color.a = bright.a;
 
+	// At night, give the classic clouds a cool moonlit tint instead of a
+	// neutral (brownish after tonemapping) grey, matching the night sky.
+	if (m_publish_volumetric) {
+		const VolumetricCloudState &vc = getVolumetricCloudState();
+		float t = core::clamp((0.02f - vc.sun_dir.Y) / 0.14f, 0.0f, 1.0f);
+		float night = t * t * (3.0f - 2.0f * t);
+		if (night > 0.0f) {
+			float lum = m_color.r * 0.3f + m_color.g * 0.59f + m_color.b * 0.11f;
+			if (vc.moon_visible && vc.moon_dir.Y > 0.0f)
+				lum = std::max(lum, 0.12f * std::min(vc.moon_dir.Y * 4.0f, 1.0f));
+			video::SColorf cool(lum * 0.8f, lum * 0.9f, std::min(lum * 1.25f, 1.0f), m_color.a);
+			m_color = m_color.getInterpolated(cool, 1.0f - night);
+		}
+	}
+
 	// is the camera inside the cloud mesh?
 	m_camera_pos = camera_p;
 	m_camera_inside_cloud = false;
+
+	if (m_publish_volumetric) {
+		VolumetricCloudState &vc = getVolumetricCloudState();
+		vc.density = m_params.density;
+		vc.height = m_params.height;
+		vc.thickness = m_params.thickness;
+		vc.origin = m_origin;
+		vc.speed = m_params.speed;
+		vc.color_bright = video::SColorf(m_params.color_bright);
+		vc.color_ambient = video::SColorf(m_params.color_ambient);
+		vc.color_shadow = video::SColorf(m_params.color_shadow);
+		// The volumetric clouds handle being inside of them by themselves
+		if (vc.active())
+			return;
+	}
+
 	if (is3D()) {
 		float camera_height = camera_p.Y - BS * m_camera_offset.Y;
 		if (camera_height >= m_box.MinEdge.Y &&
@@ -464,6 +508,10 @@ void Clouds::readSettings()
 	// chosen to avoid exactly that.
 	// refer to vertex_count in updateMesh()
 	m_enable_3d = g_settings->getBool("enable_3d_clouds");
+	if (m_publish_volumetric) {
+		getVolumetricCloudState().style_volumetric =
+			g_settings->get("cloud_style") == "volumetric";
+	}
 	const u16 maximum = !m_enable_3d ? 62 : 25;
 	m_cloud_radius_i = rangelim(g_settings->getU16("cloud_radius"), 8, maximum);
 

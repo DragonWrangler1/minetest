@@ -3953,6 +3953,8 @@ Some types may inherit styles from parent types.
                 relative to bgimg_middle.
     * sound - a sound to be played when triggered.
     * textcolor - color, default white.
+    * halign - Sets horizontal alignment of the label. Can either be `left`, `center`,
+      or `right`. Default `center`. Use `padding` to move the text away from the edge.
 * checkbox
     * noclip - boolean, set to true to allow the element to exceed formspec bounds.
     * sound - a sound to be played when triggered.
@@ -6721,6 +6723,7 @@ Utilities
 * `core.get_version()`: returns a table containing components of the
    engine version.  Components:
     * `project`: Name of the project, eg, "Luanti"
+    * `display_name`: Name shown to players, eg, "Minetest - Remastered"
     * `string`: Simple version, eg, "1.2.3-dev"
     * `proto_min`: The minimum supported protocol version (integer)
     * `proto_max`: The maximum supported protocol version (integer)
@@ -10144,6 +10147,25 @@ You **must not** mix names and track numbers to refer to the same animation.
         * `ao_gamma`: Strength of node ambient-occlusion shading. Lower is darker, Higher is lighter.
           * Recommended range: from 0.25 to 3.0, default: 1.8
           * A value of 0.0 will disable this shading entirely.
+      * `weather` is a table that describes the weather as seen on surfaces
+        * (added in 5.19.0; only rendering, no effect on gameplay. Has no effect
+          on clients who have the "Weather on surfaces" effect disabled.)
+        * All values range from 0 to 1, default 0. Weather mods are expected to
+          change them gradually (e.g. wetness rises over a minute of rain and
+          dries over several minutes).
+        * `wetness`: surfaces under the open sky look wet (darker, glossy)
+        * `puddles`: standing water on flat ground under the open sky
+        * `snow`: snow cover on the upward faces of nodes under the open sky
+        * `rain`: how hard it is raining now (rain curtains under clouds)
+        * `lightning`: brightness of a lightning flash; set it for a fraction
+          of a second, then back to 0
+        * `heat`, `humidity`: the climate at the player, on the scale of the
+          biome API (about 0 to 100, default 50 each). Morning mist over
+          rivers and valleys and low cloud on mountains depend on them: humid,
+          mild places get fog, deserts and hot places hardly any.
+          The builtin keeps them at `core.get_biome_data` of the player's
+          position (on mapgens with biomes); set
+          `enable_climate_lighting = false` to manage them from a mod.
 
 * `get_lighting()`: returns the current state of lighting for the player.
     * Result is a table with the same fields as `light_definition` in `set_lighting`.

@@ -228,7 +228,9 @@ const c8 *const ZWriteNames[] = {
 /** SMaterial might ignore some textures in most function, like assignment and comparison,
 	when SIrrlichtCreationParameters::MaxTextureUnits is set to a lower number.
 */
-constexpr static u32 MATERIAL_MAX_TEXTURES = 4;
+// (6: water samples its planar reflection colour and depth on top of
+// base, crack/refraction, scene capture and shadow map)
+constexpr static u32 MATERIAL_MAX_TEXTURES = 6;
 
 //! Struct for holding parameters for a material renderer
 // Note for implementors: Serialization is in CNullDriver

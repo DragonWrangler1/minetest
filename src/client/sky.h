@@ -71,6 +71,13 @@ public:
 		const std::string &moon_tonemap, ITextureSource *tsrc);
 	void setMoonScale(f32 moon_scale) { m_moon_params.scale = moon_scale; }
 	v3f getMoonDirection();
+	/// Moon phase (night sky): 0 = new moon, 0.5 = full moon
+	void setMoonPhase(float phase) { m_moon_phase = phase; }
+	float getMoonPhase() const { return m_night_sky ? m_moon_phase : 0.5f; }
+	/// Lit fraction of the moon disc (1 at full moon)
+	float getMoonIllumination() const {
+		return 0.5f * (1.0f - std::cos(2.0f * (float)M_PI * getMoonPhase()));
+	}
 
 	void setStarsVisible(bool stars_visible) { m_star_params.visible = stars_visible; }
 	void setStarCount(u16 star_count);
@@ -183,6 +190,7 @@ private:
 	bool m_clouds_visible; // Whether clouds are disabled due to player underground
 	bool m_clouds_enabled = true; // Initialised to true, reset only by set_sky API
 	bool m_directional_colored_fog;
+	bool m_moonlit_nights; // enable_warm_lighting: blue night sky/fog floor
 	bool m_in_clouds = true; // Prevent duplicating bools to remember old values
 
 	video::SColorf m_bgcolor_bright_f = video::SColorf(1.0f, 1.0f, 1.0f, 1.0f);
@@ -210,6 +218,11 @@ private:
 
 	u64 m_seed = 0;
 	irr_ptr<scene::SMeshBuffer> m_stars;
+
+	// enable_night_sky: Milky Way, star variety, moon phases
+	bool m_night_sky = false;
+	float m_moon_phase = 0.5f;
+	video::E_MATERIAL_TYPE m_moon_shader = video::EMT_TRANSPARENT_ALPHA_CHANNEL;
 
 	video::ITexture *m_sun_texture = nullptr;
 	video::ITexture *m_moon_texture = nullptr;

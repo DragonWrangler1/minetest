@@ -104,6 +104,11 @@ public:
 	/// @brief Return average color of a texture string
 	virtual video::SColor getTextureAverageColor(const std::string &image)=0;
 
+	/// @brief Return the color of the brightest pixels of a texture string
+	/// (alpha = their brightness), see imageGlowColor
+	virtual video::SColor getTextureGlowColor(const std::string &image)
+	{ return getTextureAverageColor(image); }
+
 	// Note: this method is here because caching is the decision of the
 	// API user, even if his access is read-only.
 

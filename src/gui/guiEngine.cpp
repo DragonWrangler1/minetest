@@ -25,6 +25,7 @@
 #include <ICameraSceneNode.h>
 #include <IGUIStaticText.h>
 #include "client/imagefilters.h"
+#include "client/texturepaths.h"
 #include "util/screenshot.h"
 #include "util/tracy_wrapper.h"
 #include "script/common/c_types.h" // LuaError
@@ -78,8 +79,17 @@ video::ITexture *MenuTextureSource::getTexture(const std::string &name, u32 *id)
 	if (retval)
 		return retval;
 
-	verbosestream << "MenuTextureSource: loading " << name << std::endl;
-	video::IImage *image = m_driver->createImageFromFile(name.c_str());
+	// Plain file names (no directory) are looked up like in-game textures:
+	// texture packs first, then textures/base/pack.
+	std::string path = name;
+	if (name.find_first_of("/\\") == std::string::npos) {
+		std::string found = getTexturePath(name);
+		if (!found.empty())
+			path = found;
+	}
+
+	verbosestream << "MenuTextureSource: loading " << path << std::endl;
+	video::IImage *image = m_driver->createImageFromFile(path.c_str());
 	if (!image)
 		return NULL;
 

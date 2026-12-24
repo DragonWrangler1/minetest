@@ -5,6 +5,7 @@
 #pragma once
 
 #include <string>
+#include <SColor.h>
 
 class RenderingEngine;
 class Settings;
@@ -41,4 +42,6 @@ private:
 	RenderingEngine *m_rendering_engine = nullptr;
 	InputHandler *input = nullptr;
 	MyEventReceiver *receiver = nullptr;
+	// Irrlicht skin colors that only the "lantern" UI theme changes
+	video::SColor m_classic_skin[5];
 };

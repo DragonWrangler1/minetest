@@ -23,6 +23,7 @@
 #include "client/minimap.h"
 #include "client/texturesource.h"
 #include "gui/touchcontrols.h"
+#include "gui/guiTheme.h"
 #include "util/enriched_string.h"
 #include "irrlicht_changes/CGUITTFont.h"
 #include "gui/drawItemStack.h"
@@ -49,6 +50,7 @@ Hud::Hud(Client *client, LocalPlayer *player,
 	g_settings->registerChangedCallback("dpi_change_notifier", setting_changed_callback, this);
 	g_settings->registerChangedCallback("display_density_factor", setting_changed_callback, this);
 	g_settings->registerChangedCallback("hud_scaling", setting_changed_callback, this);
+	g_settings->registerChangedCallback("hud_info_panel", setting_changed_callback, this);
 
 	for (auto &hbar_color : hbar_colors)
 		hbar_color = video::SColor(255, 255, 255, 255);
@@ -143,6 +145,7 @@ void Hud::readScalingSetting()
 		RenderingEngine::getDisplayDensity() + 0.5f);
 	m_hotbar_imagesize *= m_hud_scaling;
 	m_padding = m_hotbar_imagesize / 12;
+	m_info_panel = g_settings->getBool("hud_info_panel");
 }
 
 Hud::~Hud()
@@ -153,9 +156,53 @@ Hud::~Hud()
 		m_selection_mesh->drop();
 }
 
+video::ITexture *Hud::getThemeTexture(ThemeTexture t)
+{
+	if (!m_theme_textures[t]) {
+		static const char *const names[TT_COUNT] = {
+			"lantern_hotbar_slot.png", "lantern_hotbar_selected.png",
+			"lantern_glass.png", "lantern_icon_sun.png", "lantern_icon_moon.png",
+		};
+		m_theme_textures[t] = gui_theme::getTexture(tsrc, names[t]);
+	}
+	return m_theme_textures[t];
+}
+
 void Hud::drawItem(const ItemStack &item, const core::rect<s32>& rect,
 		bool selected)
 {
+	const bool lantern = gui_theme::isLantern();
+	if (lantern && !use_hotbar_image) {
+		// Rounded glass slot
+		if (video::ITexture *tex = getThemeTexture(TT_SLOT)) {
+			core::rect<s32> r = rect;
+			r.UpperLeftCorner -= v2s32(m_padding / 2, m_padding / 2);
+			r.LowerRightCorner += v2s32(m_padding / 2, m_padding / 2);
+			draw2DImageFilterScaled(driver, tex, r,
+					core::rect<s32>(v2s32(0, 0), core::dimension2di(tex->getOriginalSize())),
+					nullptr, hbar_colors, true);
+		}
+	}
+	if (selected && lantern && !use_hotbar_selected_image) {
+		// Amber ring with a soft glow. The texture has a 10px glow margin
+		// around a 64px ring.
+		if (video::ITexture *tex = getThemeTexture(TT_SELECTED)) {
+			core::rect<s32> ring = rect;
+			s32 grow = m_padding / 2 + 1;
+			ring.UpperLeftCorner -= v2s32(grow, grow);
+			ring.LowerRightCorner += v2s32(grow, grow);
+			s32 glow = ring.getWidth() * 10 / 64;
+			ring.UpperLeftCorner -= v2s32(glow, glow);
+			ring.LowerRightCorner += v2s32(glow, glow);
+			draw2DImageFilterScaled(driver, tex, ring,
+					core::rect<s32>(v2s32(0, 0), core::dimension2di(tex->getOriginalSize())),
+					nullptr, hbar_colors, true);
+		}
+		drawItemStack(driver, g_fontengine->getFont(), item, rect, NULL,
+			client, IT_ROT_SELECTED);
+		return;
+	}
+
 	if (selected) {
 		/* draw highlighting around selected item */
 		if (use_hotbar_selected_image) {
@@ -224,7 +271,7 @@ void Hud::drawItem(const ItemStack &item, const core::rect<s32>& rect,
 	}
 
 	video::SColor bgcolor2(128, 0, 0, 0);
-	if (!use_hotbar_image)
+	if (!use_hotbar_image && !lantern)
 		driver->draw2DRectangle(bgcolor2, rect, NULL);
 	drawItemStack(driver, g_fontengine->getFont(), item, rect, NULL,
 		client, selected ? IT_ROT_SELECTED : IT_ROT_NONE);
@@ -261,6 +308,21 @@ void Hud::drawItems(v2s32 screen_pos, v2s32 screen_offset, s32 itemcount, v2f al
 	if (hotbar_selected_image != player->hotbar_selected_image) {
 		hotbar_selected_image = player->hotbar_selected_image;
 		use_hotbar_selected_image = !hotbar_selected_image.empty();
+	}
+
+	// "lantern" theme: glass strip behind the slots (unless the server
+	// provides its own hotbar image)
+	if (!use_hotbar_image && gui_theme::isLantern()) {
+		if (video::ITexture *tex = getThemeTexture(TT_GLASS)) {
+			// Little vertical padding: the hotbar usually sits at the
+			// bottom edge of the screen
+			s32 pad_x = m_padding * 3 / 2;
+			s32 pad_y = m_padding / 2;
+			core::rect<s32> strip(pos.X - pad_x, pos.Y - pad_y,
+					pos.X + width + pad_x, pos.Y + height + pad_y);
+			gui_theme::drawNineSlice(driver, tex, strip, 16,
+					std::max<s32>(8, m_hotbar_imagesize / 4), nullptr, hbar_colors[0]);
+		}
 	}
 
 	// draw customized item background
@@ -822,6 +884,133 @@ void Hud::drawHotbar(const v2s32 &pos, const v2f &offset, u16 dir, const v2f &al
 	}
 }
 
+
+void Hud::drawInfoPanel()
+{
+	if (!m_info_panel)
+		return;
+
+	gui::IGUIFont *font = g_fontengine->getFont();
+	video::ITexture *glass = getThemeTexture(TT_GLASS);
+	if (!font || !glass)
+		return;
+
+	const float sf = m_scale_factor;
+	const s32 cx = m_screensize.X / 2;
+	const s32 top = 12 * sf;
+
+	// --- Compass strip ---
+	const s32 cw = std::min<s32>(420 * sf, m_screensize.X * 0.5f);
+	const s32 ch = 30 * sf;
+	core::rect<s32> strip(cx - cw / 2, top, cx + cw / 2, top + ch);
+	gui_theme::drawNineSlice(driver, glass, strip, 16, ch / 2, nullptr);
+
+	// Bearing clockwise from north (+Z); yaw increases counter-clockwise
+	float heading = std::fmod(360.0f - player->getYaw(), 360.0f);
+	if (heading < 0)
+		heading += 360.0f;
+
+	static const wchar_t *const names[8] = {
+		L"N", L"NE", L"E", L"SE", L"S", L"SW", L"W", L"NW"};
+	const float span = 150.0f; // degrees visible across the strip
+	const s32 inner = cw / 2 - ch / 2;
+	core::rect<s32> clip(strip.UpperLeftCorner.X + ch / 3, strip.UpperLeftCorner.Y,
+			strip.LowerRightCorner.X - ch / 3, strip.LowerRightCorner.Y);
+	for (int i = 0; i < 24; i++) {
+		float deg = i * 15.0f;
+		float d = deg - heading;
+		if (d > 180.0f)
+			d -= 360.0f;
+		else if (d < -180.0f)
+			d += 360.0f;
+		if (std::fabs(d) > span / 2)
+			continue;
+		s32 x = cx + d / (span / 2) * inner;
+		// fade out towards the ends
+		float fade = 1.0f - std::fabs(d) / (span / 2);
+		u32 alpha = 80 + 175 * std::min(1.0f, fade * 1.6f);
+		if (i % 3 == 0) {
+			int n = i / 3;
+			bool cardinal = (n % 2) == 0;
+			video::SColor c = gui_theme::lantern::text_muted;
+			if (n == 0)
+				c = gui_theme::lantern::amber_light;
+			else if (cardinal)
+				c = gui_theme::lantern::text;
+			c.setAlpha(alpha);
+			core::rect<s32> r(x - 30 * sf, strip.UpperLeftCorner.Y,
+					x + 30 * sf, strip.LowerRightCorner.Y);
+			font->draw(names[n], r, c, true, true, &clip);
+		} else {
+			s32 dot = std::max<s32>(1, 1.5f * sf);
+			video::SColor c(alpha * 0.6f, 201, 197, 188);
+			s32 my = (strip.UpperLeftCorner.Y + strip.LowerRightCorner.Y) / 2;
+			driver->draw2DRectangle(c, core::rect<s32>(x - dot, my - dot,
+					x + dot, my + dot), &clip);
+		}
+	}
+	// center marker
+	{
+		s32 mw = std::max<s32>(1, sf);
+		driver->draw2DRectangle(gui_theme::lantern::amber,
+				core::rect<s32>(cx - mw, strip.LowerRightCorner.Y - 5 * sf,
+				cx + mw, strip.LowerRightCorner.Y), nullptr);
+	}
+
+	// --- Time / position chip ---
+	ClientEnvironment &env = client->getEnv();
+	const float tod = env.getTimeOfDayF();
+	const s32 minute = (s32)(tod * 24.0f * 60.0f) % (24 * 60);
+	const u32 day = env.getDayCount();
+	const v3s16 pos = floatToInt(player->getPosition(), BS);
+
+	if (minute != m_info_minute || day != m_info_day || pos != m_info_pos) {
+		m_info_minute = minute;
+		m_info_day = day;
+		m_info_pos = pos;
+		m_info_show_pos = client->checkPrivilege("debug") ||
+				(player->hud_flags & HUD_FLAG_BASIC_DEBUG);
+		wchar_t buf[96];
+		swprintf(buf, 96, L"%02d:%02d  \u00b7  Day %u", minute / 60, minute % 60, day + 1);
+		m_info_time = buf;
+		if (m_info_show_pos) {
+			swprintf(buf, 96, L"  \u00b7  %d, %d, %d", pos.X, pos.Y, pos.Z);
+			m_info_coords = buf;
+		} else {
+			m_info_coords.clear();
+		}
+	}
+
+	const bool night = tod < 0.21f || tod > 0.79f;
+	video::ITexture *icon = getThemeTexture(night ? TT_MOON : TT_SUN);
+
+	core::dimension2du d1 = font->getDimension(m_info_time.c_str());
+	core::dimension2du d2 = m_info_coords.empty() ? core::dimension2du(0, 0)
+			: font->getDimension(m_info_coords.c_str());
+	const s32 icon_s = d1.Height;
+	const s32 padx = 12 * sf, pady = 5 * sf;
+	const s32 w = padx * 2 + icon_s + 6 * sf + d1.Width + d2.Width;
+	const s32 h = d1.Height + pady * 2;
+	const s32 y0 = strip.LowerRightCorner.Y + 6 * sf;
+	core::rect<s32> chip(cx - w / 2, y0, cx - w / 2 + w, y0 + h);
+	gui_theme::drawNineSlice(driver, glass, chip, 16, h / 2, nullptr);
+
+	s32 x = chip.UpperLeftCorner.X + padx;
+	if (icon) {
+		const video::SColor white[4] = {0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF};
+		core::rect<s32> ir(x, y0 + pady, x + icon_s, y0 + pady + icon_s);
+		draw2DImageFilterScaled(driver, icon, ir,
+				core::rect<s32>(v2s32(0, 0), core::dimension2di(icon->getOriginalSize())),
+				nullptr, white, true);
+	}
+	x += icon_s + 6 * sf;
+	font->draw(m_info_time.c_str(), core::rect<s32>(x, y0 + pady, x + d1.Width,
+			y0 + pady + d1.Height), gui_theme::lantern::text, false, false, nullptr);
+	x += d1.Width;
+	if (!m_info_coords.empty())
+		font->draw(m_info_coords.c_str(), core::rect<s32>(x, y0 + pady, x + d2.Width,
+				y0 + pady + d2.Height), gui_theme::lantern::text_muted, false, false, nullptr);
+}
 
 void Hud::drawCrosshair()
 {

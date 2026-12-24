@@ -2088,6 +2088,11 @@ void Server::SendSetLighting(session_t peer_id, const Lighting &lighting)
 		pkt.putRawString(reinterpret_cast<const char*>(s.light_curve), sizeof(s.light_curve));
 	pkt << s.ao_gamma;
 
+	// >= 5.19.0-dev
+	const auto &w = lighting.weather;
+	pkt << w.wetness << w.puddles << w.snow << w.rain << w.lightning;
+	pkt << w.heat << w.humidity;
+
 	Send(&pkt);
 }
 

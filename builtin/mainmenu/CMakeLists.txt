@@ -18,6 +18,7 @@ set(BUILTIN_MAINMENU_SRCS
 	mainmenu/dlg_version_info.lua
 	mainmenu/game_theme.lua
 	mainmenu/init.lua
+	mainmenu/lantern.lua
 	mainmenu/serverlistmgr.lua
 	mainmenu/tab_about.lua
 	mainmenu/tab_content.lua

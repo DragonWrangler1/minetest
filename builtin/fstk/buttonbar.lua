@@ -9,9 +9,80 @@ local function get_scroll_btn_width()
 	return core.settings:get_bool("touch_gui") and 0.8 or 0.5
 end
 
+-- "lantern" layout: buttons are text pills that wrap into rows inside
+-- self.pos/self.size. `self.lantern.selected()` returns the name of the
+-- highlighted button and `self.lantern.px` the size of a unit in pixels.
+local function buttonbar_formspec_lantern(self)
+	if self.lantern.update then
+		self.lantern.update(self)
+	end
+	local pill_h = 0.7
+	local gap = 0.15
+	local rows = math.max(1, math.floor((self.size.y + gap) / (pill_h + gap)))
+	local selected = self.lantern.selected and self.lantern.selected()
+	local px = self.lantern.px
+
+	-- Lay out all buttons into pages of `rows` rows
+	local nav_w = 0.7
+	local function layout(avail)
+		local pages = {{}}
+		local x, row = 0, 1
+		for _, btn in ipairs(self.buttons) do
+			local label = btn.lantern_caption or btn.caption
+			local w = math.min(avail, math.max(0.9,
+					lantern.text_width(label, px) + 0.6))
+			if x > 0 and x + w > avail + 1e-3 then
+				x, row = 0, row + 1
+				if row > rows then
+					pages[#pages + 1] = {}
+					row = 1
+				end
+			end
+			table.insert(pages[#pages], { btn = btn, x = x, y = (row - 1) * (pill_h + gap),
+					w = w, label = label })
+			x = x + w + gap
+		end
+		return pages
+	end
+	local pages = layout(self.size.x)
+	if #pages > 1 then
+		-- leave room for the "next page" button
+		pages = layout(self.size.x - nav_w - gap)
+	end
+
+	self.num_pages = #pages
+	self.cur_page = math.min(self.cur_page, self.num_pages)
+
+	local fs = {}
+	if self.lantern.caption then
+		fs[#fs + 1] = lantern.caption(self.pos.x, self.pos.y - 0.4, self.lantern.caption)
+	end
+	for _, item in ipairs(pages[self.cur_page]) do
+		local name = item.btn.name
+		fs[#fs + 1] = lantern.button_style(name,
+				name == selected and "pill_selected" or "pill",
+				name == selected and "font=bold" or nil)
+		fs[#fs + 1] = ("button[%f,%f;%f,%f;%s;%s]tooltip[%s;%s]"):format(
+				self.pos.x + item.x, self.pos.y + item.y, item.w, pill_h,
+				name, item.label, name, item.btn.tooltip)
+	end
+	if self.num_pages > 1 then
+		fs[#fs + 1] = lantern.button_style(self.btn_next_name, "pill")
+		fs[#fs + 1] = ("button[%f,%f;%f,%f;%s;%s]tooltip[%s;%s]"):format(
+				self.pos.x + self.size.x - nav_w, self.pos.y, nav_w, pill_h,
+				self.btn_next_name, ">", self.btn_next_name,
+				fgettext("Page $1 of $2", self.cur_page, self.num_pages))
+	end
+	return table.concat(fs)
+end
+
 local function buttonbar_formspec(self)
 	if self.hidden then
 		return ""
+	end
+
+	if self.lantern then
+		return buttonbar_formspec_lantern(self)
 	end
 
 	local formspec = {
@@ -120,7 +191,7 @@ local buttonbar_metatable = {
 
 	delete = function(self) ui.delete(self) end,
 
-	add_button = function(self, name, caption, image, tooltip)
+	add_button = function(self, name, caption, image, tooltip, lantern_caption)
 		if caption == nil then caption = "" end
 		if image == nil then image = "" end
 		if tooltip == nil then tooltip = "" end
@@ -130,8 +201,12 @@ local buttonbar_metatable = {
 			caption = caption,
 			image = image,
 			tooltip = tooltip,
+			lantern_caption = lantern_caption,
 		})
 	end,
+
+	-- Switch to the "lantern" pill layout (see buttonbar_formspec_lantern)
+	set_lantern = function(self, v) self.lantern = v end,
 }
 
 buttonbar_metatable.__index = buttonbar_metatable

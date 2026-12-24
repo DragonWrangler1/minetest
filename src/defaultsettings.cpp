@@ -283,9 +283,17 @@ void set_default_settings()
 	settings->setDefault("enable_dig_particles", "true");
 	settings->setDefault("enable_3d_clouds", "true");
 	settings->setDefault("soft_clouds", "false");
+	settings->setDefault("cloud_style", "blocky");
+	settings->setDefault("volumetric_clouds_quality", "medium");
+	settings->setDefault("volumetric_cloud_shadows", "true");
+	settings->setDefault("volumetric_clouds_variation", "1.0");
+	settings->setDefault("volumetric_clouds_towers", "0.4");
+	settings->setDefault("ground_fog", "1.0");
 	settings->setDefault("cloud_radius", "12");
 	settings->setDefault("menu_clouds", "true");
 	settings->setDefault("menu_theme", "light");
+	settings->setDefault("ui_theme", "lantern");
+	settings->setDefault("hud_info_panel", "false");
 	settings->setDefault("translucent_liquids", "true");
 	settings->setDefault("console_height", "0.6");
 	settings->setDefault("console_color", "(0,0,0)");
@@ -326,6 +334,9 @@ void set_default_settings()
 	settings->setDefault("trilinear_filter", "false");
 	settings->setDefault("anisotropic_filter", "false");
 	settings->setDefault("tone_mapping", "false");
+	settings->setDefault("enable_colored_lights", "false");
+	settings->setDefault("enable_warm_lighting", "false");
+	settings->setDefault("enable_cinematic_grade", "false");
 	settings->setDefault("enable_waving_water", "false");
 	settings->setDefault("water_wave_height", "1.0");
 	settings->setDefault("water_wave_length", "20.0");
@@ -337,10 +348,29 @@ void set_default_settings()
 	settings->setDefault("debanding", "true");
 	settings->setDefault("antialiasing", "none");
 	settings->setDefault("fxaa", "false");
+	settings->setDefault("enable_taa", "true");
 	settings->setDefault("enable_bloom", "false");
 	settings->setDefault("enable_bloom_debug", "false");
 	settings->setDefault("enable_volumetric_lighting", "false");
 	settings->setDefault("enable_water_reflections", "false");
+	settings->setDefault("enable_water_caustics", "false");
+	settings->setDefault("enable_auto_materials", "true");
+	settings->setDefault("enable_weather_surfaces", "true");
+	settings->setDefault("enable_underwater_effects", "true");
+	settings->setDefault("enable_water_refraction", "true");
+	settings->setDefault("enable_night_sky", "true");
+	settings->setDefault("enable_night_vision", "true");
+	settings->setDefault("enable_parallax", "false");
+	settings->setDefault("enable_ssr", "true");
+	settings->setDefault("enable_planar_reflections", "true");
+	settings->setDefault("planar_reflection_resolution", "0.5");
+	settings->setDefault("enable_ssao", "false");
+	settings->setDefault("ssao_strength", "1.0");
+	settings->setDefault("enable_natural_lighting", "false");
+	settings->setDefault("shader_pack_look", "false");
+	settings->setDefault("shadow_default_intensity", "0.0");
+	settings->setDefault("volumetric_light_default_strength", "0.0");
+	settings->setDefault("tone_mapping_operator", "uncharted2");
 	settings->setDefault("enable_translucent_foliage", "false");
 
 	// Effects Shadows
@@ -482,6 +512,7 @@ void set_default_settings()
 	settings->setDefault("csm_restriction_noderange", "0");
 	settings->setDefault("max_clearobjects_extra_loaded_blocks", "4096");
 	settings->setDefault("time_speed", "72");
+	settings->setDefault("enable_climate_lighting", "true");
 	settings->setDefault("world_start_time", "6125");
 	settings->setDefault("server_unload_unused_data_timeout", "29");
 	settings->setDefault("max_objects_per_block", "256");

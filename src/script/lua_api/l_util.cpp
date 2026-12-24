@@ -549,11 +549,14 @@ int ModApiUtil::l_request_insecure_environment(lua_State *L)
 // get_version()
 int ModApiUtil::l_get_version(lua_State *L)
 {
-	lua_createtable(L, 0, 3);
+	lua_createtable(L, 0, 8);
 	int table = lua_gettop(L);
 
 	lua_pushstring(L, PROJECT_NAME_C);
 	lua_setfield(L, table, "project");
+
+	lua_pushstring(L, PROJECT_DISPLAY_NAME);
+	lua_setfield(L, table, "display_name");
 
 	lua_pushstring(L, g_version_string);
 	lua_setfield(L, table, "string");

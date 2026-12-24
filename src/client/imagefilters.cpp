@@ -232,6 +232,50 @@ static video::SColor imageAverageColorInline(const video::IImage *src)
 	return ret;
 }
 
+video::SColor imageGlowColor(const video::IImage *img)
+{
+	const core::dimension2du dim = img->getDimension();
+	// Same step on both axes: animated textures are tall strips of small
+	// frames, and skipping rows there misses a flame that is only a few
+	// pixels high. Look at every pixel unless the image is large.
+	const u64 area = (u64)dim.Width * dim.Height;
+	u32 step = 1;
+	while (area / ((u64)step * step) > 65536)
+		step++;
+	const u32 stepx = step, stepy = step;
+	auto value = [] (video::SColor c) {
+		return std::max({c.getRed(), c.getGreen(), c.getBlue()});
+	};
+	u32 vmax = 0;
+	for (u32 y = 0; y < dim.Height; y += stepy)
+	for (u32 x = 0; x < dim.Width; x += stepx) {
+		video::SColor c = img->getPixel(x, y);
+		if (c.getAlpha() >= 128)
+			vmax = std::max(vmax, value(c));
+	}
+	if (vmax == 0)
+		return video::SColor(0, 0, 0, 0);
+
+	const u32 threshold = vmax * 85 / 100;
+	v3f acc;
+	f32 wsum = 0;
+	for (u32 y = 0; y < dim.Height; y += stepy)
+	for (u32 x = 0; x < dim.Width; x += stepx) {
+		video::SColor c = img->getPixel(x, y);
+		u32 v = value(c);
+		if (c.getAlpha() < 128 || v < threshold)
+			continue;
+		u32 mn = std::min({c.getRed(), c.getGreen(), c.getBlue()});
+		f32 sat = (f32)(v - mn) / std::max(v, 1U);
+		f32 w = 1.0f + 3.0f * sat;
+		acc += srgb_to_linear(c) * w;
+		wsum += w;
+	}
+	video::SColor ret = linear_to_srgb(acc / wsum);
+	ret.setAlpha(vmax);
+	return ret;
+}
+
 video::SColor imageAverageColor(const video::IImage *img)
 {
 	if (img->getColorFormat() == video::ECF_A8R8G8B8)

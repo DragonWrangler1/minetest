@@ -1,8 +1,13 @@
 #define rendered texture0
 #define depthmap texture1
+#define cloudsTex texture2
 
 uniform sampler2D rendered;
 uniform sampler2D depthmap;
+#ifdef CLOUD_OCCLUSION
+uniform sampler2D cloudsTex;
+uniform float cloudValid;
+#endif
 
 uniform vec3 sunPositionScreen;
 uniform float sunBrightness;
@@ -30,6 +35,22 @@ float noise(vec3 uvd) {
 	return fract(dot(sin(uvd * vec3(13041.19699, 27723.29171, 61029.77801)), vec3(73137.11101, 37312.92319, 10108.89991)));
 }
 
+// How much light gets through towards the light source at this pixel:
+// 0 behind terrain, the cloud transmittance in the open sky
+float skyOpen(vec2 uv, float depth)
+{
+	if (depth < 1.)
+		return 0.;
+#ifdef CLOUD_OCCLUSION
+	if (cloudValid > 0.5) {
+		// sharpen a little: thin cloud edges still let rays through
+		float t = texture2D(cloudsTex, uv).a;
+		return smoothstep(0.15, 0.9, t);
+	}
+#endif
+	return 1.;
+}
+
 float sampleVolumetricLight(vec2 uv, vec3 lightVec, float rawDepth)
 {
 	// We use the depth map to approximate the effect of depth on the light intensity.
@@ -43,13 +64,13 @@ float sampleVolumetricLight(vec2 uv, vec3 lightVec, float rawDepth)
 
 	lightVec = 0.5 * lightVec / lightVec.z + 0.5;
 	const float samples = 30.;
-	float result = rawDepth < 1. ? 0.0 : 1.0;
+	float result = skyOpen(uv, rawDepth);
 	float bias = noise(vec3(uv, rawDepth));
 	vec2 samplepos;
 	for (float i = 1.; i < samples; i++) {
 		samplepos = mix(uv, lightVec.xy, (i + bias) / samples);
 		if (min(samplepos.x, samplepos.y) > 0. && max(samplepos.x, samplepos.y) < 1.)
-			result += texture2D(depthmap, samplepos).r < 1. ? 0.0 : 1.0;
+			result += skyOpen(samplepos, texture2D(depthmap, samplepos).r);
 	}
 	return result / samples * depthFactor;
 }

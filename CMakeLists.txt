@@ -6,6 +6,9 @@ endif()
 # This can be read from ${PROJECT_NAME} after project() is called
 project(luanti)
 set(PROJECT_NAME_CAPITALIZED "Luanti")
+# Name shown to players (window title, menus, HUD). PROJECT_NAME_CAPITALIZED
+# stays "Luanti" so data paths and network identifiers are unchanged.
+set(PROJECT_DISPLAY_NAME "Minetest - Remastered")
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED TRUE)

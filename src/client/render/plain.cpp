@@ -4,6 +4,8 @@
 // Copyright (C) 2017 numzero, Lobachevskiy Vitaliy <numzer0@yandex.ru>
 
 #include "plain.h"
+#include "taa.h"
+#include "planar_reflection.h"
 #include "secondstage.h"
 #include "settings.h"
 #include "client/camera.h"
@@ -20,12 +22,19 @@ void Draw3D::run(PipelineContext &context)
 	if (m_target)
 		m_target->activate(context);
 
+	auto driver = context.device->getVideoDriver();
+	// temporal anti-aliasing: sub-pixel camera offset, different every frame
+	auto *camera = context.client->getCamera()->getCameraNode();
+	const auto rt_size = driver->getCurrentRenderTargetSize();
+	taaJitterProjection(camera, v2u32(rt_size.Width, rt_size.Height));
+
 	context.device->getSceneManager()->drawAll();
-	context.device->getVideoDriver()->setTransform(video::ETS_WORLD, core::IdentityMatrix);
-	if (!context.show_hud)
-		return;
-	context.hud->drawBlockBounds();
-	context.hud->drawSelectionMesh();
+	driver->setTransform(video::ETS_WORLD, core::IdentityMatrix);
+	if (context.show_hud) {
+		context.hud->drawBlockBounds();
+		context.hud->drawSelectionMesh();
+	}
+	taaRestoreProjection(camera);
 }
 
 void DrawWield::run(PipelineContext &context)
@@ -47,6 +56,8 @@ void DrawHUD::run(PipelineContext &context)
 
 		if (context.draw_crosshair)
 			context.hud->drawCrosshair();
+
+		context.hud->drawInfoPanel();
 	}
 
 	context.hud->drawLuaElements(context.client->getCamera()->getOffset(), !context.show_hud);
@@ -93,8 +104,12 @@ void UpscaleStep::run(PipelineContext &context)
 std::unique_ptr<RenderStep> create3DStage(Client *client, v2f scale)
 {
 	RenderStep *step = new Draw3D();
+	// (re-enabled by the post-processing pipeline if it includes TAA)
+	taaDisable();
 	if (g_settings->getBool("enable_post_processing")) {
 		RenderPipeline *pipeline = new RenderPipeline();
+		// the mirrored scene for water reflections, before the scene itself
+		addPlanarReflection(pipeline, client, scale);
 		pipeline->addStep(pipeline->own(std::unique_ptr<RenderStep>(step)));
 
 		auto effect = addPostProcessing(pipeline, step, scale, client);

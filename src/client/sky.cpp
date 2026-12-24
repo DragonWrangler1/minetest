@@ -4,6 +4,7 @@
 // Copyright (C) 2020 numzero, Lobachevskiy Vitaliy <numzer0@yandex.ru>
 
 #include "sky.h"
+#include "client/render/volumetric_clouds.h"
 
 #include "camera.h"
 #include "client/renderingengine.h"
@@ -67,6 +68,10 @@ Sky::Sky(s32 id, RenderingEngine *rendering_engine, ITextureSource *tsrc, IShade
 	m_materials[1] = baseMaterial();
 	m_materials[1].MaterialType = video::EMT_TRANSPARENT_ALPHA_CHANNEL;
 
+	m_night_sky = g_settings->getBool("enable_night_sky");
+	if (m_night_sky)
+		m_moon_shader = ssrc->getShaderInfo(ssrc->getShaderRaw("moon_shader", true)).material;
+
 	m_materials[2] = baseMaterial();
 	m_materials[2].setTexture(0, tsrc->getTextureForMesh("sunrisebg.png"));
 	m_materials[2].MaterialType = video::EMT_TRANSPARENT_ALPHA_CHANNEL;
@@ -81,7 +86,13 @@ Sky::Sky(s32 id, RenderingEngine *rendering_engine, ITextureSource *tsrc, IShade
 	}
 
 	m_directional_colored_fog = g_settings->getBool("directional_colored_fog");
+	m_moonlit_nights = g_settings->getBool("enable_warm_lighting");
 	m_sky_params.body_orbit_tilt = g_settings->getFloat("shadow_sky_body_orbit_tilt", -60., 60.);
+	// Shader pack look: a tilted sun path (unless the user chose a tilt), so
+	// north/south faces get some direct sun too. Server-set tilt still wins.
+	if (g_settings->getBool("shader_pack_look") &&
+			!g_settings->existsLocal("shadow_sky_body_orbit_tilt"))
+		m_sky_params.body_orbit_tilt = 25.0f;
 	m_sky_params.fog_start = rangelim(g_settings->getFloat("fog_start"), 0.0f, 0.99f);
 
 	setStarCount(1000);
@@ -397,21 +408,41 @@ void Sky::update(float time_of_day, float time_brightness,
 		m_clouds_visible = false;
 	}
 
+	// Moonlit nights (enable_warm_lighting): keep a deep blue sky and fog at
+	// night instead of black, so silhouettes and distant terrain stay readable.
+	// Scaled by how much of the outdoor brightness is seen, so caves stay dark.
+	float color_brightness = m_brightness;
+	if (m_moonlit_nights && m_sky_params.type == "regular" && m_time_brightness > 0.0f) {
+		float outdoors = rangelim(m_brightness / m_time_brightness, 0.0f, 1.0f);
+		color_brightness = std::max(m_brightness, 0.08f * outdoors);
+	}
+
 	video::SColor bgcolor_bright = m_bgcolor_bright_f.toSColor();
 	m_bgcolor = video::SColor(
 		255,
-		bgcolor_bright.getRed() * m_brightness,
-		bgcolor_bright.getGreen() * m_brightness,
-		bgcolor_bright.getBlue() * m_brightness
+		bgcolor_bright.getRed() * color_brightness,
+		bgcolor_bright.getGreen() * color_brightness,
+		bgcolor_bright.getBlue() * color_brightness
 	);
 
 	video::SColor skycolor_bright = m_skycolor_bright_f.toSColor();
 	m_skycolor = video::SColor(
 		255,
-		skycolor_bright.getRed() * m_brightness,
-		skycolor_bright.getGreen() * m_brightness,
-		skycolor_bright.getBlue() * m_brightness
+		skycolor_bright.getRed() * color_brightness,
+		skycolor_bright.getGreen() * color_brightness,
+		skycolor_bright.getBlue() * color_brightness
 	);
+
+	if (color_brightness > m_brightness) {
+		// Soften the lifted, very saturated night blue into a moonlit haze
+		float desat = 0.55f * (1.0f - m_brightness / color_brightness);
+		for (video::SColor *c : {&m_bgcolor, &m_skycolor}) {
+			float r = c->getRed(), g = c->getGreen(), b = c->getBlue();
+			float grey = (r + g + b) / 3.0f;
+			c->set(255, r + (grey - r) * desat, g + (grey - g) * desat,
+					b + (grey - b) * desat);
+		}
+	}
 
 	// Horizon coloring based on sun and moon direction during sunset and sunrise
 	video::SColor pointcolor = video::SColor(m_bgcolor.getAlpha(), 255, 255, 255);
@@ -522,6 +553,17 @@ void Sky::update(float time_of_day, float time_brightness,
 		m_cloudcolor_f = m_mix_scolorf(m_cloudcolor_f,
 			video::SColorf(pointcolor), m_horizon_blend() * 0.25);
 	}
+
+	// Publish lighting for the volumetric clouds
+	VolumetricCloudState &vc = getVolumetricCloudState();
+	vc.sun_dir = getSunDirection();
+	vc.moon_dir = getMoonDirection();
+	vc.sun_visible = m_sun_params.visible;
+	vc.moon_visible = m_moon_params.visible;
+	vc.sky_color = video::SColorf(getSkyColor());
+	vc.horizon_color = video::SColorf(getBgColor());
+	vc.cloud_color = m_cloudcolor_f;
+	vc.time_brightness = time_brightness;
 }
 
 static v3f getSkyBodyPosition(float horizon_position, float day_position, float orbit_tilt)
@@ -627,6 +669,17 @@ void Sky::draw_moon(video::IVideoDriver *driver, const video::SColor &mooncolor,
 		for (int i = 0; i < 4; i++) {
 			draw_sky_body(vertices, moonsizes_1[i], moonsizes_2[i], colors[i]);
 			place_sky_body(vertices, -90, wicked_time_of_day * 360 - 90);
+			if (m_night_sky && i >= 2) {
+				// the disc (not the halo) with its phase: the moon shader
+				// knows untextured quads by texture coordinates + 2
+				video::SMaterial mat = m_materials[1];
+				mat.MaterialType = m_moon_shader;
+				driver->setMaterial(mat);
+				for (auto &v : vertices)
+					v.TCoords += v2f(2.f, 2.f);
+			} else {
+				driver->setMaterial(m_materials[1]);
+			}
 			driver->drawIndexedTriangleList(&vertices[0], 4, indices, 2);
 		}
 	} else {
@@ -793,7 +846,8 @@ void Sky::setMoonTexture(const std::string &moon_texture,
 	if (m_moon_texture) {
 		m_materials[4] = baseMaterial();
 		m_materials[4].setTexture(0, m_moon_texture);
-		m_materials[4].MaterialType = video::EMT_TRANSPARENT_ALPHA_CHANNEL;
+		// with the night sky: a shader that draws the moon phase
+		m_materials[4].MaterialType = m_moon_shader;
 		disableTextureFiltering(m_materials[4]);
 	}
 }
@@ -837,24 +891,78 @@ void Sky::updateStars()
 	u64 star_seed = m_star_params.star_seed == 0 ? m_seed : m_star_params.star_seed;
 	PcgRandom rgen(star_seed);
 	float d = (0.006 / 2) * m_star_params.scale;
-	for (u16 i = 0; i < m_star_params.count; i++) {
+
+	// Night sky: the Milky Way is a band of quads around a great circle
+	// (drawn by the stars shader, which knows them by their texture
+	// coordinates), and the stars are of different brightness and colour,
+	// a third of them crowded towards the band.
+	const v3f mw_normal = v3f(0.35f, 0.25f, 0.9f).normalize();
+	const u32 band_segments = 96, band_rows = 4;
+	u32 star_count = m_star_params.count;
+	if (m_night_sky)
+		star_count = std::min<u32>(star_count, 0x4000 - band_segments * band_rows);
+	auto rnd01 = [&] () { return rgen.range(0, 1000000) / 1000000.0f; };
+	for (u32 i = 0; i < star_count; i++) {
 		v3f r = v3f(
 			rgen.range(-10000, 10000),
 			rgen.range(-10000, 10000),
 			rgen.range(-10000, 10000)
 		);
+		video::SColor col(255, 255, 255, 255);
+		float size = d;
+		if (m_night_sky) {
+			if (i % 3 == 0) {
+				// pull towards the Milky Way plane
+				r.normalize();
+				r -= mw_normal * (r.dotProduct(mw_normal) * 0.85f);
+			}
+			// many faint stars, few bright ones
+			float b = rnd01();
+			float bright = 0.25f + 0.75f * b * b * b;
+			size = d * (0.75f + 0.6f * bright);
+			// colour temperature: mostly white, some blue, some orange
+			float t = rnd01();
+			v3f c = t < 0.15f ? v3f(0.75f, 0.85f, 1.0f) :
+					t > 0.85f ? v3f(1.0f, 0.8f, 0.6f) : v3f(1.0f, 0.97f, 0.93f);
+			c *= bright;
+			// alpha: twinkle phase
+			col = video::SColor(rgen.range(0, 255), c.X * 255, c.Y * 255, c.Z * 255);
+		}
 		core::CMatrix4<f32> a;
 		a.buildRotateFromTo(v3f(0, 1, 0), r);
-		v3f p = a.rotateAndScaleVect(v3f(-d, 1, -d));
-		v3f p1 = a.rotateAndScaleVect(v3f(d, 1, -d));
-		v3f p2 = a.rotateAndScaleVect(v3f(d, 1, d));
-		v3f p3 = a.rotateAndScaleVect(v3f(-d, 1, d));
-		vertices.push_back(video::S3DVertex(p, {}, {}, {}));
-		vertices.push_back(video::S3DVertex(p1, {}, {}, {}));
-		vertices.push_back(video::S3DVertex(p2, {}, {}, {}));
-		vertices.push_back(video::S3DVertex(p3, {}, {}, {}));
+		v3f p = a.rotateAndScaleVect(v3f(-size, 1, -size));
+		v3f p1 = a.rotateAndScaleVect(v3f(size, 1, -size));
+		v3f p2 = a.rotateAndScaleVect(v3f(size, 1, size));
+		v3f p3 = a.rotateAndScaleVect(v3f(-size, 1, size));
+		vertices.push_back(video::S3DVertex(p, {}, col, {0, 0}));
+		vertices.push_back(video::S3DVertex(p1, {}, col, {1, 0}));
+		vertices.push_back(video::S3DVertex(p2, {}, col, {1, 1}));
+		vertices.push_back(video::S3DVertex(p3, {}, col, {0, 1}));
 	}
-	for (u16 i = 0; i < m_star_params.count; i++) {
+	if (m_night_sky) {
+		// two axes in the Milky Way plane
+		v3f u = mw_normal.crossProduct(v3f(0, 1, 0)).normalize();
+		v3f w = mw_normal.crossProduct(u).normalize();
+		const float half_width = 0.5f; // radians
+		for (u32 s = 0; s < band_segments; s++)
+		for (u32 row = 0; row < band_rows; row++) {
+			float a0 = 2.0f * M_PI * s / band_segments;
+			float a1 = 2.0f * M_PI * (s + 1) / band_segments;
+			float l0 = -half_width + 2.0f * half_width * row / band_rows;
+			float l1 = -half_width + 2.0f * half_width * (row + 1) / band_rows;
+			auto pt = [&] (float az, float lat) {
+				return (u * std::cos(az) + w * std::sin(az)) * std::cos(lat) +
+						mw_normal * std::sin(lat);
+			};
+			video::SColor white(255, 255, 255, 255);
+			vertices.push_back(video::S3DVertex(pt(a0, l0), {}, white, {2, 2}));
+			vertices.push_back(video::S3DVertex(pt(a1, l0), {}, white, {2, 2}));
+			vertices.push_back(video::S3DVertex(pt(a1, l1), {}, white, {2, 2}));
+			vertices.push_back(video::S3DVertex(pt(a0, l1), {}, white, {2, 2}));
+		}
+	}
+	const u32 quads = vertices.size() / 4;
+	for (u32 i = 0; i < quads; i++) {
 		indices.push_back(i * 4 + 0);
 		indices.push_back(i * 4 + 1);
 		indices.push_back(i * 4 + 2);

@@ -9,7 +9,29 @@
 #include "client/shader.h"
 #include "settings.h"
 #include "plain.h"
+#include "volumetric_clouds.h"
+#include "taa.h"
+#include "client/camera.h"
 #include <ISceneManager.h>
+#include <ICameraSceneNode.h>
+
+SceneCaptureState g_scene_capture;
+RefractionCaptureState g_refraction;
+
+RefractionSetupStep::~RefractionSetupStep()
+{
+	g_refraction = RefractionCaptureState();
+}
+
+void RefractionSetupStep::run(PipelineContext &context)
+{
+	// (runs after the 3D scene, for the next frame: the render targets live
+	// as long as the pipeline, their textures are updated on activation)
+	g_refraction.src = m_src->getIrrRenderTarget(context);
+	g_refraction.dst = m_dst->getIrrRenderTarget(context);
+	g_refraction.texture = m_buffer->getTexture(m_index);
+	g_refraction.valid = false;
+}
 
 PostProcessingStep::PostProcessingStep(u32 _shader_id, const std::vector<u8> &_texture_map) :
 	shader_id(_shader_id), texture_map(_texture_map)
@@ -82,6 +104,46 @@ void PostProcessingStep::setBilinearFilter(u8 index, bool value)
 	material.TextureLayers[index].MagFilter = value ? video::ETMAGF_LINEAR : video::ETMAGF_NEAREST;
 }
 
+SceneCaptureStep::SceneCaptureStep(u32 shader_id, const std::vector<u8> &texture_map,
+		TextureBuffer *_buffer, u8 _target_index) :
+	PostProcessingStep(shader_id, texture_map), buffer(_buffer), target_index(_target_index)
+{
+	g_scene_capture.valid = false;
+}
+
+SceneCaptureStep::~SceneCaptureStep()
+{
+	g_scene_capture.texture = nullptr;
+	g_scene_capture.valid = false;
+}
+
+void SceneCaptureStep::reset(PipelineContext &context)
+{
+	// Runs after the texture buffer was reset. If the capture texture was
+	// (re)created, e.g. on window resize, the old pointer is stale and the
+	// new texture has no content yet.
+	video::ITexture *tex = buffer->getTexture(target_index);
+	if (tex != g_scene_capture.texture) {
+		g_scene_capture.texture = tex;
+		g_scene_capture.valid = false;
+	}
+}
+
+void SceneCaptureStep::run(PipelineContext &context)
+{
+	PostProcessingStep::run(context);
+
+	// Remember with which camera the capture was taken so that the next
+	// frame can reproject into it.
+	auto *camera = context.client->getCamera();
+	auto *node = camera->getCameraNode();
+	g_scene_capture.view_proj = node->getProjectionMatrix();
+	g_scene_capture.view_proj *= node->getViewMatrix();
+	g_scene_capture.camera_offset = intToFloat(camera->getOffset(), BS);
+	g_scene_capture.texture = buffer->getTexture(target_index);
+	g_scene_capture.valid = g_scene_capture.texture != nullptr;
+}
+
 RenderStep *addPostProcessing(RenderPipeline *pipeline, RenderStep *previousStep, v2f scale, Client *client)
 {
 	auto buffer = pipeline->createOwned<TextureBuffer>();
@@ -107,8 +169,14 @@ RenderStep *addPostProcessing(RenderPipeline *pipeline, RenderStep *previousStep
 	static const u8 TEXTURE_MSAA_COLOR = 7;
 	static const u8 TEXTURE_MSAA_DEPTH = 8;
 
+	static const u8 TEXTURE_SSR_CAPTURE = 33;
+	static const u8 TEXTURE_SSAO = 34;
+	static const u8 TEXTURE_TAA = 35; // 35..36
+	static const u8 TEXTURE_REFRACT = 37;
+
 	static const u8 TEXTURE_SCALE_DOWN = 10;
 	static const u8 TEXTURE_SCALE_UP = 20;
+	static const u8 TEXTURE_CLOUDS = 30; // 30..32
 
 	// because bloom_format is floating point
 	const bool bloom_available = driver->queryFeature(video::EVDF_RENDER_TO_FLOAT_TEXTURE);
@@ -169,17 +237,67 @@ RenderStep *addPostProcessing(RenderPipeline *pipeline, RenderStep *previousStep
 	buffer->setTexture(TEXTURE_DEPTH, scale, "3d_depthmap", depth_format);
 
 	// attach buffer to the previous step
+	TextureBufferOutput *scene_target;
 	if (enable_msaa) {
 		TextureBufferOutput *msaa = pipeline->createOwned<TextureBufferOutput>(buffer, std::vector<u8> { TEXTURE_MSAA_COLOR }, TEXTURE_MSAA_DEPTH);
 		previousStep->setRenderTarget(msaa);
+		scene_target = msaa;
 		TextureBufferOutput *normal = pipeline->createOwned<TextureBufferOutput>(buffer, std::vector<u8> { TEXTURE_COLOR }, TEXTURE_DEPTH);
 		pipeline->addStep<ResolveMSAAStep>(msaa, normal);
 	} else {
-		previousStep->setRenderTarget(pipeline->createOwned<TextureBufferOutput>(buffer, std::vector<u8> { TEXTURE_COLOR }, TEXTURE_DEPTH));
+		scene_target = pipeline->createOwned<TextureBufferOutput>(buffer, std::vector<u8> { TEXTURE_COLOR }, TEXTURE_DEPTH);
+		previousStep->setRenderTarget(scene_target);
 	}
+
+	// Water refraction: a copy of the scene without the water
+	if (g_settings->getBool("enable_water_reflections") &&
+			g_settings->getBool("enable_water_refraction")) {
+		buffer->setTexture(TEXTURE_REFRACT, scale, "refraction", color_format);
+		auto *copy = pipeline->createOwned<TextureBufferOutput>(buffer, TEXTURE_REFRACT);
+		pipeline->addStep(pipeline->createOwned<RefractionSetupStep>(
+				scene_target, copy, buffer, TEXTURE_REFRACT));
+	}
+
+	// Volumetric clouds are drawn onto the scene before any other effect,
+	// so bloom, exposure and tonemapping apply to them as well.
+	// (the same passes draw the ground fog and the water around the camera)
+	if (wantAtmospherePasses())
+		addVolumetricClouds(pipeline, buffer, scale, client, TEXTURE_COLOR, TEXTURE_DEPTH, TEXTURE_CLOUDS);
+
+	// Temporal anti-aliasing: resolve the jittered scene (clouds included)
+	// before reflections capture it and before bloom/exposure/tonemapping.
+	if (g_settings->getBool("enable_taa"))
+		addTemporalAA(pipeline, buffer, scale, client, TEXTURE_COLOR, TEXTURE_DEPTH, TEXTURE_TAA);
+	else
+		taaDisable();
 
 	// shared variables
 	u32 shader_id;
+
+	// Full resolution copy of the scene + linear depth for screen-space
+	// reflections on water. Sampled by the liquid shaders in the next frame.
+	const bool enable_ssr = g_settings->getBool("enable_water_reflections") &&
+			g_settings->getBool("enable_ssr") && bloom_available;
+	if (enable_ssr) {
+		buffer->setTexture(TEXTURE_SSR_CAPTURE, scale, "ssr_capture", video::ECF_A16B16G16R16F);
+		shader_id = client->getShaderSource()->getShaderRaw("scene_capture");
+		auto step = pipeline->createOwned<SceneCaptureStep>(shader_id,
+				std::vector<u8> { TEXTURE_COLOR, TEXTURE_DEPTH }, buffer, TEXTURE_SSR_CAPTURE);
+		pipeline->addStep(step);
+		step->setBilinearFilter(0, true);
+		step->setRenderSource(buffer);
+		step->setRenderTarget(pipeline->createOwned<TextureBufferOutput>(buffer, TEXTURE_SSR_CAPTURE));
+	}
+
+	// Half resolution screen-space ambient occlusion, applied in the final pass
+	const bool enable_ssao = g_settings->getBool("enable_ssao");
+	if (enable_ssao) {
+		buffer->setTexture(TEXTURE_SSAO, scale * 0.5f, "ssao", video::ECF_A8R8G8B8);
+		shader_id = client->getShaderSource()->getShaderRaw("ssao");
+		auto step = pipeline->addStep<PostProcessingStep>(shader_id, std::vector<u8> { TEXTURE_DEPTH });
+		step->setRenderSource(buffer);
+		step->setRenderTarget(pipeline->createOwned<TextureBufferOutput>(buffer, TEXTURE_SSAO));
+	}
 
 	// Number of mipmap levels of the bloom downsampling texture
 	// (this affects the bloom strength, so don't blindly change it)
@@ -225,9 +343,19 @@ RenderStep *addPostProcessing(RenderPipeline *pipeline, RenderStep *previousStep
 			// bloom_downsample step.
 			const bool half_res = g_settings->getFlag("performance_tradeoffs");
 
-			shader_id = client->getShaderSource()->getShaderRaw("volumetric_light");
-			auto volume = pipeline->addStep<PostProcessingStep>(shader_id, std::vector<u8> { source, TEXTURE_DEPTH });
+			// Volumetric clouds don't write depth: give the rays the clouds'
+			// transmittance (latest temporal history, alpha) so that clouds
+			// in front of the sun block them.
+			const bool cloud_occlusion = g_settings->get("cloud_style") == "volumetric";
+			shader_id = cloud_occlusion ? getCloudOccludedShader(client, "volumetric_light")
+					: client->getShaderSource()->getShaderRaw("volumetric_light");
+			std::vector<u8> vl_inputs { source, TEXTURE_DEPTH };
+			if (cloud_occlusion)
+				vl_inputs.push_back(volumetricCloudsResult(TEXTURE_CLOUDS));
+			auto volume = pipeline->addStep<PostProcessingStep>(shader_id, vl_inputs);
 			volume->setRenderSource(buffer);
+			if (cloud_occlusion)
+				volume->setBilinearFilter(2, true);
 			if (half_res) {
 				// Only the color input is minified; depth stays unfiltered
 				// because the shader does exact comparisons against 1.0.
@@ -293,11 +421,16 @@ RenderStep *addPostProcessing(RenderPipeline *pipeline, RenderStep *previousStep
 
 	// final merge
 	shader_id = client->getShaderSource()->getShaderRaw("second_stage");
-	PostProcessingStep *effect = pipeline->createOwned<PostProcessingStep>(shader_id, std::vector<u8> { final_stage_source, TEXTURE_SCALE_UP, TEXTURE_EXPOSURE_2 });
+	std::vector<u8> final_textures { final_stage_source, TEXTURE_SCALE_UP, TEXTURE_EXPOSURE_2 };
+	if (enable_ssao)
+		final_textures.push_back(TEXTURE_SSAO);
+	PostProcessingStep *effect = pipeline->createOwned<PostProcessingStep>(shader_id, final_textures);
 	pipeline->addStep(effect);
 	if (enable_ssaa)
 		effect->setBilinearFilter(0, true);
 	effect->setBilinearFilter(1, true);
+	if (enable_ssao)
+		effect->setBilinearFilter(3, true);
 	effect->setRenderSource(buffer);
 
 	if (enable_auto_exposure) {

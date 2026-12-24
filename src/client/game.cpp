@@ -51,12 +51,35 @@
 #include <ICameraSceneNode.h>
 #include "util/tracy_wrapper.h"
 #include "item_visuals_manager.h"
+#include "client/node_visuals.h"
+#include "client/render/secondstage.h"
+#include "client/render/volumetric_clouds.h"
+#include "client/render/planar_reflection.h"
+#include "mapblock.h"
+#include <algorithm>
+#include <array>
 
 #if USE_SOUND
 	#include "client/sound/sound_openal.h"
 #endif
 
 typedef s32 SamplerLayer_t;
+
+/*
+	Concept: colored point-light tint.
+	The voxel light engine only knows light *intensity*. To give light sources a
+	color we gather the nearest light-emitting nodes on the client and pass their
+	position and color to the node shader, which re-tints the artificial part of
+	the baked vertex light. Occlusion still comes from the voxel light.
+*/
+struct PointLightSet {
+	static constexpr u32 MAX = 16;
+	// xyz = absolute position (BS units), w = reach in nodes
+	std::array<float, MAX * 4> pos{};
+	// rgb = color, a = strength
+	std::array<float, MAX * 4> color{};
+};
+static PointLightSet g_point_lights;
 
 
 class GameGlobalShaderUniformSetter : public IShaderUniformSetter
@@ -77,6 +100,7 @@ class GameGlobalShaderUniformSetter : public IShaderUniformSetter
 	int m_crack_texture_scale_i = 0;
 	CachedPixelShaderSetting<float> m_crack_texture_scale{"crackTextureScale"};
 	CachedPixelShaderSetting<float, 3> m_day_light{"dayLight"};
+	CachedVertexShaderSetting<float> m_moon_light{"moonLight"};
 	CachedPixelShaderSetting<float, 3> m_minimap_yaw{"yawVec"};
 	CachedPixelShaderSetting<float, 3> m_camera_offset_pixel{"cameraOffset"};
 	CachedVertexShaderSetting<float, 3> m_camera_offset_vertex{"cameraOffset"};
@@ -99,7 +123,22 @@ class GameGlobalShaderUniformSetter : public IShaderUniformSetter
 	CachedPixelShaderSetting<float> m_bloom_strength_pixel{"bloomStrength"};
 	CachedPixelShaderSetting<float> m_bloom_radius_pixel{"bloomRadius"};
 	CachedPixelShaderSetting<float> m_saturation_pixel{"saturation"};
+	CachedPixelShaderSetting<float, 4> m_weather_pixel{"weatherParams"};
+	CachedVertexShaderSetting<float, 4> m_weather_vertex{"weatherParams"};
+	CachedPixelShaderSetting<float> m_lightning_pixel{"lightningFlash"};
+	CachedPixelShaderSetting<float> m_atmosphere_haze_pixel{"atmosphereHaze"};
+	CachedPixelShaderSetting<float, 4> m_underwater_pixel{"underwaterColor"};
+	CachedPixelShaderSetting<float> m_moon_phase_pixel{"moonPhase"};
+	CachedPixelShaderSetting<float, 3> m_refract_pixel{"refractParams"};
+	CachedPixelShaderSetting<float, 4> m_planar_pixel{"planarParams"};
+	CachedPixelShaderSetting<float, 2> m_refl_clip_pixel{"reflClip"};
+	bool m_colored_lights_enabled;
+	CachedVertexShaderSetting<float, PointLightSet::MAX * 4> m_point_light_pos{"pointLightPos"};
+	CachedVertexShaderSetting<float, PointLightSet::MAX * 4> m_point_light_color{"pointLightColor"};
 	bool m_volumetric_light_enabled;
+	float m_volumetric_light_default;
+	float m_haze = 0.3f;
+	bool m_camera_underwater = false;
 	CachedPixelShaderSetting<float, 3>
 		m_sun_position_pixel{"sunPositionScreen"};
 	CachedPixelShaderSetting<float> m_sun_brightness_pixel{"sunBrightness"};
@@ -108,6 +147,21 @@ class GameGlobalShaderUniformSetter : public IShaderUniformSetter
 	CachedPixelShaderSetting<float> m_moon_brightness_pixel{"moonBrightness"};
 	CachedPixelShaderSetting<float>
 		m_volumetric_light_strength_pixel{"volumetricLightStrength"};
+	// realistic lighting / reflections
+	CachedPixelShaderSetting<float, 4> m_sun_direction_pixel{"sunDirection"};
+	CachedPixelShaderSetting<float, 3> m_sky_zenith_pixel{"skyZenithColor"};
+	// natural lighting: colour of the sunlight after the atmosphere
+	CachedPixelShaderSetting<float, 4> m_sun_light_color_pixel{"sunLightColor"};
+	CachedPixelShaderSetting<float, 3> m_sun_light_dir_pixel{"sunLightDirection"};
+	CachedPixelShaderSetting<float, 3> m_sky_light_up_pixel{"skyLightUp"};
+	CachedPixelShaderSetting<float, 3> m_sky_light_down_pixel{"skyLightDown"};
+	CachedPixelShaderSetting<float, 16> m_refl_view_proj_pixel{"reflViewProj"};
+	CachedPixelShaderSetting<float, 3> m_refl_offset_delta_pixel{"reflOffsetDelta"};
+	CachedPixelShaderSetting<float> m_refl_valid_pixel{"reflValid"};
+	CachedPixelShaderSetting<float, 2> m_camera_near_far_pixel{"cameraNearFar"};
+	CachedPixelShaderSetting<float, 2> m_proj_scale_pixel{"projScale"};
+	CachedPixelShaderSetting<float> m_ssao_strength_pixel{"ssaoStrength"};
+	float m_ssao_strength;
 
 	static constexpr std::array<const char*, 1> SETTING_CALLBACKS = {
 		"exposure_compensation",
@@ -137,7 +191,13 @@ public:
 		m_user_exposure_compensation = g_settings->getFloat("exposure_compensation", -1.0f, 1.0f);
 		m_bloom_enabled = g_settings->getBool("enable_bloom");
 		m_volumetric_light_enabled = g_settings->getBool("enable_volumetric_lighting") && m_bloom_enabled;
+		m_volumetric_light_default = g_settings->getFloat("volumetric_light_default_strength", 0.0f, 1.0f);
+		if (g_settings->getBool("shader_pack_look") &&
+				!g_settings->existsLocal("volumetric_light_default_strength"))
+			m_volumetric_light_default = 0.2f;
 		m_crack_animation_length_i = game->crack_animation_length;
+		m_colored_lights_enabled = g_settings->getBool("enable_colored_lights");
+		m_ssao_strength = g_settings->getFloat("ssao_strength", 0.0f, 2.0f);
 	}
 
 	~GameGlobalShaderUniformSetter()
@@ -151,6 +211,19 @@ public:
 		video::SColorf sunlight;
 		get_sunlight_color(&sunlight, daynight_ratio);
 		m_day_light.set(sunlight, services);
+
+		{
+			// Moonlight strength (0..1) for the night ambient (enable_warm_lighting):
+			// rises smoothly with the moon's altitude, 0 if the moon is hidden.
+			float moon_light = 0.0f;
+			if (m_sky && m_sky->getMoonVisible()) {
+				float t = core::clamp((m_sky->getMoonDirection().Y + 0.05f) / 0.45f, 0.0f, 1.0f);
+				moon_light = t * t * (3.0f - 2.0f * t);
+				// darker nights around the new moon (some starlight remains)
+				moon_light *= 0.15f + 0.85f * m_sky->getMoonIllumination();
+			}
+			m_moon_light.set(&moon_light, services);
+		}
 
 		// for some reason these are in hectoseconds?!
 		float animation_timer_f = m_client->getAnimationTime() / 100.f;
@@ -168,6 +241,18 @@ public:
 		v3f offset = intToFloat(m_client->getCamera()->getOffset(), BS);
 		m_camera_offset_pixel.set(offset, services);
 		m_camera_offset_vertex.set(offset, services);
+
+		if (m_colored_lights_enabled) {
+			// make light positions relative to the camera offset (like worldPosition)
+			std::array<float, PointLightSet::MAX * 4> rel = g_point_lights.pos;
+			for (u32 i = 0; i < PointLightSet::MAX; i++) {
+				rel[i * 4 + 0] -= offset.X;
+				rel[i * 4 + 1] -= offset.Y;
+				rel[i * 4 + 2] -= offset.Z;
+			}
+			m_point_light_pos.set(rel.data(), services);
+			m_point_light_color.set(g_point_lights.color.data(), services);
+		}
 
 		v3f camera_position = m_client->getCamera()->getPosition();
 		m_camera_position_pixel.set(camera_position, services);
@@ -211,13 +296,170 @@ public:
 		float saturation = lighting.saturation;
 		m_saturation_pixel.set(&saturation, services);
 
+		{
+			// weather on surfaces (from the server's set_lighting)
+			const auto &w = lighting.weather;
+			float weather[4] = {w.wetness, w.puddles, w.snow, w.rain};
+			m_weather_pixel.set(weather, services);
+			m_weather_vertex.set(weather, services);
+			m_lightning_pixel.set(&w.lightning, services);
+		}
+
+		{
+			// Direction towards the dominant celestial light (for specular
+			// glints) and the sky color above, for sky reflections/ambient.
+			float sun_dir[4] = {0.f, 1.f, 0.f, 0.f};
+			video::SColorf zenith(0.f, 0.f, 0.f);
+			if (m_sky) {
+				v3f d = m_sky->getSunDirection();
+				if (m_sky->getSunVisible() && d.Y > -0.05f) {
+					sun_dir[0] = d.X; sun_dir[1] = d.Y; sun_dir[2] = d.Z;
+					sun_dir[3] = core::clamp(d.Y * 8.f + 0.3f, 0.f, 1.f);
+				} else if (m_sky->getMoonVisible()) {
+					d = m_sky->getMoonDirection();
+					sun_dir[0] = d.X; sun_dir[1] = d.Y; sun_dir[2] = d.Z;
+					sun_dir[3] = 0.15f * core::clamp(d.Y * 8.f, 0.f, 1.f) *
+							m_sky->getMoonIllumination();
+				}
+				zenith = video::SColorf(m_sky->getSkyColor());
+			}
+			m_sun_direction_pixel.set(sun_dir, services);
+			m_sky_zenith_pixel.set(zenith, services);
+
+			// Natural lighting (enable_natural_lighting): the light that falls
+			// on blocks by day, from the same sun/sky model as the volumetric
+			// clouds so terrain and clouds match.
+			// sunLightColor: direct sunlight after travelling through the
+			// atmosphere (white at noon, golden/orange near the horizon),
+			// a = how much the sun lights the world (0 below the horizon).
+			// skyLightUp/Down: ambient light from the sky dome above and
+			// bounced off the sunlit ground below.
+			// All colours are relative to the classic lighting (luminance ~1).
+			{
+				float sun_light[4] = {0.f, 0.f, 0.f, 0.f};
+				v3f sun_light_dir(0.f, 1.f, 0.f);
+				v3f sky_up(1.f, 1.f, 1.f), sky_down(1.f, 1.f, 1.f);
+				if (m_sky) {
+					auto luma = [](v3f c) { return c.X * 0.2126f + c.Y * 0.7152f + c.Z * 0.0722f; };
+					auto hue = [&](v3f c, float amount, float max_c) {
+						c /= std::max(luma(c), 0.02f);
+						c = v3f(std::min(c.X, max_c), std::min(c.Y, max_c), std::min(c.Z, max_c));
+						return v3f(1.f, 1.f, 1.f) * (1.f - amount) + c * amount;
+					};
+					auto smooth = [](float lo, float hi, float x) {
+						float t = core::clamp((x - lo) / (hi - lo), 0.0f, 1.0f);
+						return t * t * (3.0f - 2.0f * t);
+					};
+					sun_light_dir = m_sky->getSunDirection();
+					float y = sun_light_dir.Y;
+					float sun_factor = smooth(-0.04f, 0.12f, y);
+					// Rayleigh-ish transmittance relative to noon
+					float m = 1.0f / (std::max(y, 0.0f) + 0.035f) - 1.0f;
+					v3f sun(std::exp(-0.050f * m), std::exp(-0.131f * m), std::exp(-0.293f * m));
+					v3f sun_hue = hue(sun, 0.7f, 3.0f);
+					// the low sun stays bright while the sky dims: stronger
+					// golden-hour contrast (moderate: backlit shapes must not
+					// turn into black silhouettes)
+					float low_sun = 1.0f + 0.25f * (1.0f - smooth(0.05f, 0.45f, y));
+					v3f direct = sun_hue * (0.68f * low_sun * sun_factor);
+					sun_light[0] = direct.X; sun_light[1] = direct.Y; sun_light[2] = direct.Z;
+					sun_light[3] = sun_factor;
+
+					video::SColorf zc(m_sky->getSkyColor()), hc(m_sky->getBgColor());
+					v3f sky = v3f(zc.r, zc.g, zc.b) * 0.8f + v3f(hc.r, hc.g, hc.b) * 0.2f;
+					sky_up = hue(sky, 0.5f, 2.5f) * 0.55f;
+					v3f ground = (v3f(1.f, 1.f, 1.f) * 0.5f + sun_hue * 0.5f);
+					sky_down = v3f(ground.X, ground.Y * 0.9f, ground.Z * 0.78f) * 0.40f;
+				}
+				m_sun_light_color_pixel.set(sun_light, services);
+				m_sun_light_dir_pixel.set(sun_light_dir, services);
+				m_sky_light_up_pixel.set(sky_up, services);
+				m_sky_light_down_pixel.set(sky_down, services);
+			}
+
+			auto *camera_node = m_client->getCamera()->getCameraNode();
+			float near_far[2] = { camera_node->getNearValue(), camera_node->getFarValue() };
+			m_camera_near_far_pixel.set(near_far, services);
+			const core::matrix4 &proj = camera_node->getProjectionMatrix();
+			float proj_scale[2] = { proj[0], proj[5] };
+			m_proj_scale_pixel.set(proj_scale, services);
+			m_ssao_strength_pixel.set(&m_ssao_strength, services);
+
+			{
+				// water refraction copy: (1/width, 1/height, available)
+				float rp[3] = {0.f, 0.f, 0.f};
+				if (g_refraction.texture && g_refraction.src) {
+					auto sz = g_refraction.texture->getSize();
+					rp[0] = 1.f / sz.Width;
+					rp[1] = 1.f / sz.Height;
+					rp[2] = 1.f;
+				}
+				m_refract_pixel.set(rp, services);
+			}
+			{
+				// planar water reflection: (plane y relative to the camera
+				// offset (BS), available, 1/width, 1/height of the screen)
+				float pp[4] = {0.f, 0.f, 0.f, 0.f};
+				float clip[2] = {0.f, 0.f};
+				float plane_rel = g_planar.plane_y - offset.Y;
+				if (g_planar.valid) {
+					auto sz = services->getVideoDriver()->getCurrentRenderTargetSize();
+					pp[0] = plane_rel;
+					pp[1] = 1.f;
+					pp[2] = 1.f / std::max(sz.Width, 1U);
+					pp[3] = 1.f / std::max(sz.Height, 1U);
+				}
+				// while the mirrored scene is drawn: drop what is under water
+				if (g_planar.rendering) {
+					clip[0] = 1.f;
+					clip[1] = plane_rel;
+				}
+				m_planar_pixel.set(pp, services);
+				m_refl_clip_pixel.set(clip, services);
+			}
+			float refl_valid = g_scene_capture.valid ? 1.f : 0.f;
+			m_refl_valid_pixel.set(&refl_valid, services);
+			if (g_scene_capture.valid) {
+				m_refl_view_proj_pixel.set(g_scene_capture.view_proj, services);
+				v3f delta = offset - g_scene_capture.camera_offset;
+				m_refl_offset_delta_pixel.set(delta, services);
+			}
+		}
+
+			// Atmosphere haze (0..1), shared by the aerial perspective on
+			// blocks and the light shafts: a light haze by day, morning
+			// mist after sunrise, damp air during and after rain.
+			{
+				float tod = m_client->getEnv().getTimeOfDayF();
+				auto bump = [](float x, float a, float b, float c) {
+					if (x <= a || x >= c) return 0.f;
+					return x < b ? (x - a) / (b - a) : (c - x) / (c - b);
+				};
+				const auto &w = lighting.weather;
+				float haze = 0.3f + 0.45f * bump(tod, 0.2f, 0.26f, 0.38f) +
+						0.35f * std::max(w.rain, w.wetness * 0.6f);
+				haze = std::min(haze, 1.f);
+				m_haze = haze;
+				m_atmosphere_haze_pixel.set(&haze, services);
+
+				// Camera under water (or another liquid): colour of the lit
+				// water around the camera, a = 1
+				float uw[4];
+				m_camera_underwater = getUnderwaterColor(m_client, uw);
+				m_underwater_pixel.set(uw, services);
+				float moon_phase = m_sky ? m_sky->getMoonPhase() : 0.5f;
+				m_moon_phase_pixel.set(&moon_phase, services);
+			}
+
 		if (m_volumetric_light_enabled) {
 			// Map directional light to screen space
 			auto camera_node = m_client->getCamera()->getCameraNode();
 			core::matrix4 transform = camera_node->getProjectionMatrix();
 			transform *= camera_node->getViewMatrix();
 
-			if (m_sky->getSunVisible()) {
+			// Under water the screen-space rays from the sun make no sense
+			// (the surface bends the light): the water passes draw shafts
+			if (m_sky->getSunVisible() && !m_camera_underwater) {
 				v3f sun_position = camera_node->getAbsolutePosition() +
 						10000.f * m_sky->getSunDirection();
 				transform.transformVect(sun_position);
@@ -234,7 +476,7 @@ public:
 				m_sun_brightness_pixel.set(&sun_brightness, services);
 			}
 
-			if (m_sky->getMoonVisible()) {
+			if (m_sky->getMoonVisible() && !m_camera_underwater) {
 				v3f moon_position = camera_node->getAbsolutePosition() +
 						10000.f * m_sky->getMoonDirection();
 				transform.transformVect(moon_position);
@@ -242,7 +484,8 @@ public:
 
 				m_moon_position_pixel.set(moon_position, services);
 
-				float moon_brightness = core::clamp(107.143f * m_sky->getMoonDirection().Y, 0.f, 1.f);
+				float moon_brightness = core::clamp(107.143f * m_sky->getMoonDirection().Y, 0.f, 1.f) *
+						m_sky->getMoonIllumination();
 				m_moon_brightness_pixel.set(&moon_brightness, services);
 			} else {
 				m_moon_position_pixel.set(v3f(0.f, 0.f, -1.f), services);
@@ -252,6 +495,13 @@ public:
 			}
 
 			float volumetric_light_strength = lighting.volumetric_light_strength;
+			// client-side default while the server never sent set_lighting
+			if (!m_client->hasReceivedLighting())
+				volumetric_light_strength = m_volumetric_light_default;
+
+			// shafts show up best in hazy air
+			volumetric_light_strength = std::min(1.f,
+					volumetric_light_strength * (0.6f + 0.9f * m_haze));
 			m_volumetric_light_strength_pixel.set(&volumetric_light_strength, services);
 		}
 	}
@@ -900,7 +1150,7 @@ bool Game::createClient(const GameStartData &start_data)
 	/* Set window caption
 	 */
 	auto driver_name = driver->getName();
-	std::string str = std::string(PROJECT_NAME_C) +
+	std::string str = std::string(PROJECT_DISPLAY_NAME) +
 			" " + g_version_hash + " [";
 	str += simple_singleplayer_mode ? gettext("Singleplayer")
 			: gettext("Multiplayer");
@@ -3458,6 +3708,13 @@ void Game::updateFrame(ProfilerGraph *graph, RunStats *stats, f32 dtime,
 	sky->update(time_of_day_smooth, time_brightness, direct_brightness,
 			sunlight_seen, camera->getCameraMode(), player->getYaw(),
 			player->getPitch());
+	{
+		// Moon phases (night sky): an 8 day cycle, full on day 0. The phase
+		// steps on at noon, when the moon is not up.
+		u32 days = client->getEnv().getDayCount();
+		float day = days + (time_of_day < 0.5f ? 0.f : 1.f);
+		sky->setMoonPhase(std::fmod(day / 8.f + 0.5f, 1.f));
+	}
 
 	/*
 		Update clouds
@@ -3539,6 +3796,9 @@ void Game::updateFrame(ProfilerGraph *graph, RunStats *stats, f32 dtime,
 		updateShadows();
 	}
 
+	if (m_cache_enable_colored_lights)
+		updatePointLights(dtime);
+
 	m_game_ui->update(*stats, client, draw_control, cam, runData.pointed_old,
 			gui_chat_console.get(), dtime);
 
@@ -3600,6 +3860,68 @@ inline void Game::updateProfilerGraphs(ProfilerGraph *graph)
 /****************************************************************************
  * Shadows
  *****************************************************************************/
+void Game::updatePointLights(f32 dtime)
+{
+	m_point_light_timer += dtime;
+	if (m_point_light_timer < 0.2f)
+		return;
+	m_point_light_timer = 0.0f;
+
+	const NodeDefManager *ndef = client->ndef();
+	Map &map = client->getEnv().getMap();
+	const v3s16 center = floatToInt(camera->getPosition(), BS);
+	constexpr s16 R = 24;
+
+	struct Candidate { v3s16 p; content_t c; s32 d2; };
+	std::vector<Candidate> found;
+
+	const v3s16 bmin = getNodeBlockPos(center - v3s16(R, R, R));
+	const v3s16 bmax = getNodeBlockPos(center + v3s16(R, R, R));
+	v3s16 bp;
+	for (bp.Z = bmin.Z; bp.Z <= bmax.Z; bp.Z++)
+	for (bp.Y = bmin.Y; bp.Y <= bmax.Y; bp.Y++)
+	for (bp.X = bmin.X; bp.X <= bmax.X; bp.X++) {
+		MapBlock *block = map.getBlockNoCreateNoEx(bp);
+		if (!block)
+			continue;
+		const v3s16 base = bp * MAP_BLOCKSIZE;
+		v3s16 rel;
+		for (rel.Z = 0; rel.Z < MAP_BLOCKSIZE; rel.Z++)
+		for (rel.Y = 0; rel.Y < MAP_BLOCKSIZE; rel.Y++)
+		for (rel.X = 0; rel.X < MAP_BLOCKSIZE; rel.X++) {
+			const MapNode n = block->getNodeNoCheck(rel);
+			const ContentFeatures &f = ndef->get(n);
+			if (f.light_source == 0)
+				continue;
+			const v3s16 p = base + rel;
+			const s32 d2 = (p - center).getLengthSQ();
+			if (d2 > R * R)
+				continue;
+			found.push_back({p, n.getContent(), d2});
+		}
+	}
+
+	std::sort(found.begin(), found.end(),
+		[](const Candidate &a, const Candidate &b) { return a.d2 < b.d2; });
+
+	g_point_lights.pos.fill(0.0f);
+	g_point_lights.color.fill(0.0f);
+	const u32 n = std::min<u32>(found.size(), PointLightSet::MAX);
+	for (u32 i = 0; i < n; i++) {
+		const ContentFeatures &f = ndef->get(found[i].c);
+		const v3f wp = intToFloat(found[i].p, BS);
+		const v3f col = get_light_source_color(f);
+		g_point_lights.pos[i * 4 + 0] = wp.X;
+		g_point_lights.pos[i * 4 + 1] = wp.Y;
+		g_point_lights.pos[i * 4 + 2] = wp.Z;
+		g_point_lights.pos[i * 4 + 3] = f.light_source; // reach in nodes
+		g_point_lights.color[i * 4 + 0] = col.X;
+		g_point_lights.color[i * 4 + 1] = col.Y;
+		g_point_lights.color[i * 4 + 2] = col.Z;
+		g_point_lights.color[i * 4 + 3] = 1.0f;
+	}
+}
+
 void Game::updateShadows()
 {
 	ShadowRenderer *shadow = RenderingEngine::get_shadow_renderer();
@@ -3608,8 +3930,12 @@ void Game::updateShadows()
 
 	float in_timeofday = std::fmod(runData.time_of_day_smooth, 1.0f);
 
-	const auto &lighting = client->getEnv().getLocalPlayer()->getLighting();
+	auto lighting = client->getEnv().getLocalPlayer()->getLighting();
 	shadow->setShadowTint(lighting.shadow_tint);
+	// Client-side fallback for servers/games that never call set_lighting:
+	// a server-set intensity (even 0) always takes priority.
+	if (!client->hasReceivedLighting())
+		lighting.shadow_intensity = m_cache_shadow_default_intensity;
 
 	const float offset_constant = 10000.0f;
 
@@ -3744,6 +4070,11 @@ void Game::readSettings()
 	m_cache_toggle_sneak_key             = g_settings->getBool("toggle_sneak_key");
 	m_cache_toggle_aux1_key              = g_settings->getBool("toggle_aux1_key");
 	m_cache_enable_fog                   = g_settings->getBool("enable_fog");
+	m_cache_enable_colored_lights        = g_settings->getBool("enable_colored_lights");
+	m_cache_shadow_default_intensity     = g_settings->getFloat("shadow_default_intensity", 0.0f, 1.0f);
+	if (g_settings->getBool("shader_pack_look") &&
+			!g_settings->existsLocal("shadow_default_intensity"))
+		m_cache_shadow_default_intensity = 0.5f;
 	m_cache_mouse_sensitivity            = g_settings->getFloat("mouse_sensitivity", 0.001f, 10.0f);
 	m_repeat_place_time                  = g_settings->getFloat("repeat_place_time", 0.16f, 2.0f);
 	m_repeat_dig_time                    = g_settings->getFloat("repeat_dig_time", 0.0f, 2.0f);

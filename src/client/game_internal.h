@@ -217,6 +217,9 @@ protected:
 			const CameraOrientation &cam);
 	void updateClouds(float dtime);
 	void updateShadows();
+	// Concept: gather nearby light-emitting nodes for colored light tinting
+	void updatePointLights(f32 dtime);
+	f32 m_point_light_timer = 0.0f;
 	void drawScene(ProfilerGraph *graph, RunStats *stats);
 
 	// Misc
@@ -368,6 +371,9 @@ private:
 	bool m_cache_toggle_sneak_key;
 	bool m_cache_toggle_aux1_key;
 	bool m_cache_enable_fog;
+	bool m_cache_enable_colored_lights;
+	// Shadow intensity used while the server never sent set_lighting
+	f32 m_cache_shadow_default_intensity;
 	bool m_cache_enable_noclip;
 	bool m_cache_enable_free_move;
 	f32  m_cache_mouse_sensitivity;

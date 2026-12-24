@@ -324,7 +324,9 @@ bool COpenGLSLMaterialRenderer::linkProgram()
 
 			GLint size;
 			Driver->extGlGetActiveUniform(Program2, i, maxlen, 0, &size, &ui.type, reinterpret_cast<GLchar *>(buf));
-			ui.name = buf;
+			// array support: strip the "[0]" suffix some drivers report
+			for (GLint j = 0; j < maxlen && buf[j] != '[' && buf[j] != '\0'; ++j)
+				ui.name += buf[j];
 			ui.location = Driver->extGlGetUniformLocation(Program2, buf);
 
 			UniformInfo.push_back(ui);

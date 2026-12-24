@@ -6,6 +6,7 @@
 #pragma once
 
 #include <vector>
+#include <string>
 #include <IGUIFont.h>
 #include <SMaterial.h>
 #include <CMeshBuffer.h>
@@ -98,6 +99,9 @@ public:
 
 	void drawLuaElements(const v3s16 &camera_offset, bool only_unhidable);
 
+	// Optional compass strip + time/position chip ("hud_info_panel" setting)
+	void drawInfoPanel();
+
 private:
 	bool calculateScreenPos(const v3s16 &camera_offset, HudElement *e, v2s32 *pos);
 	void drawStatbar(v2s32 pos, u16 corner, u16 drawdir,
@@ -145,6 +149,20 @@ private:
 	video::SMaterial m_block_bounds_material;
 
 	irr_ptr<scene::SMeshBuffer> m_rotation_mesh_buffer;
+
+	// "lantern" theme textures, looked up once
+	enum ThemeTexture { TT_SLOT, TT_SELECTED, TT_GLASS, TT_SUN, TT_MOON, TT_COUNT };
+	video::ITexture *m_theme_textures[TT_COUNT] = {};
+	video::ITexture *getThemeTexture(ThemeTexture t);
+
+	// Info panel state (text is only rebuilt when the shown values change)
+	bool m_info_panel = false;
+	s32 m_info_minute = -1;
+	v3s16 m_info_pos = v3s16(S16_MIN, S16_MIN, S16_MIN);
+	u32 m_info_day = 0;
+	bool m_info_show_pos = false;
+	std::wstring m_info_time;
+	std::wstring m_info_coords;
 
 	enum
 	{
