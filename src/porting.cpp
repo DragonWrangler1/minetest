@@ -552,6 +552,13 @@ bool setSystemPaths()
 	// Find share directory from these.
 	// It is identified by containing the subdirectory "builtin".
 	std::vector<std::string> trylist;
+	// When run from a source checkout (bin/ next to builtin/ and
+	// CMakeLists.txt), use that tree first so an older system-wide install
+	// can't supply builtin files that don't match this binary.
+	const std::string srcdir = bindir + DIR_DELIM "..";
+	if (fs::IsDir(srcdir + DIR_DELIM "builtin") &&
+			fs::PathExists(srcdir + DIR_DELIM "CMakeLists.txt"))
+		trylist.push_back(srcdir);
 	std::string static_sharedir = STATIC_SHAREDIR;
 	if (!static_sharedir.empty() && static_sharedir != ".")
 		trylist.push_back(static_sharedir);
