@@ -9,6 +9,8 @@
 #include "client/shadows/dynamicshadowsrender.h"
 #include "gettext.h"
 #include "lua_api/l_internal.h"
+#include "common/c_converter.h"
+#include "clientdynamicinfo.h"
 
 
 int ModApiMenuCommon::l_gettext(lua_State *L)
@@ -62,8 +64,40 @@ int ModApiMenuCommon::l_get_key_description(lua_State *L)
 }
 
 
+int ModApiMenuCommon::l_get_window_info(lua_State *L)
+{
+	lua_newtable(L);
+	int top = lua_gettop(L);
+
+	auto info = ClientDynamicInfo::getCurrent();
+
+	lua_pushstring(L, "size");
+	push_v2u32(L, info.render_target_size);
+	lua_settable(L, top);
+
+	lua_pushstring(L, "max_formspec_size");
+	push_v2f(L, info.max_fs_size);
+	lua_settable(L, top);
+
+	lua_pushstring(L, "real_gui_scaling");
+	lua_pushnumber(L, info.real_gui_scaling);
+	lua_settable(L, top);
+
+	lua_pushstring(L, "real_hud_scaling");
+	lua_pushnumber(L, info.real_hud_scaling);
+	lua_settable(L, top);
+
+	lua_pushstring(L, "touch_controls");
+	lua_pushboolean(L, info.touch_controls);
+	lua_settable(L, top);
+
+	return 1;
+}
+
+
 void ModApiMenuCommon::Initialize(lua_State *L, int top)
 {
+	API_FCT(get_window_info);
 	API_FCT(gettext);
 	API_FCT(get_active_driver);
 	API_FCT(driver_supports_shadows);

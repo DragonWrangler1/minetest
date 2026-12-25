@@ -953,37 +953,6 @@ int ModApiMainMenu::l_get_language(lua_State *L)
 }
 
 /******************************************************************************/
-int ModApiMainMenu::l_get_window_info(lua_State *L)
-{
-	lua_newtable(L);
-	int top = lua_gettop(L);
-
-	auto info = ClientDynamicInfo::getCurrent();
-
-	lua_pushstring(L, "size");
-	push_v2u32(L, info.render_target_size);
-	lua_settable(L, top);
-
-	lua_pushstring(L, "max_formspec_size");
-	push_v2f(L, info.max_fs_size);
-	lua_settable(L, top);
-
-	lua_pushstring(L, "real_gui_scaling");
-	lua_pushnumber(L, info.real_gui_scaling);
-	lua_settable(L, top);
-
-	lua_pushstring(L, "real_hud_scaling");
-	lua_pushnumber(L, info.real_hud_scaling);
-	lua_settable(L, top);
-
-	lua_pushstring(L, "touch_controls");
-	lua_pushboolean(L, info.touch_controls);
-	lua_settable(L, top);
-
-	return 1;
-}
-
-/******************************************************************************/
 int ModApiMainMenu::l_get_active_renderer(lua_State *L)
 {
 	lua_pushstring(L, RenderingEngine::get_video_driver()->getName());
@@ -1169,7 +1138,6 @@ void ModApiMainMenu::Initialize(lua_State *L, int top)
 	API_FCT(show_path_select_dialog);
 	API_FCT(download_file);
 	API_FCT(get_language);
-	API_FCT(get_window_info);
 	API_FCT(get_active_renderer);
 	API_FCT(get_active_irrlicht_device);
 	API_FCT(get_min_supp_proto);

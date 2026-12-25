@@ -616,12 +616,12 @@ local formspec_show_hack = false
 
 
 --------------------------------------------------------------------------------
--- "lantern" UI theme (main menu only): full-window layout with the page list
+-- "lantern" UI theme (main menu and in-game): full-window layout with the page list
 -- on the left and, on graphics pages, quality presets on the right.
 
 local function use_lantern_layout()
 	local lt = rawget(_G, "lantern")
-	return INIT == "mainmenu" and lt ~= nil and lt.enabled()
+	return (INIT == "mainmenu" or INIT == "pause_menu") and lt ~= nil and lt.enabled()
 end
 
 local B = function(v) return v and "true" or "false" end
@@ -757,9 +757,11 @@ local function get_formspec_lantern(dialogdata)
 
 	local fs = {
 		("formspec_version[6]size[%f,%f,false]padding[0,0]position[0.5,0.5]anchor[0.5,0.5]"):format(W, H),
-		"bgcolor[#0B0C10E6;true]",
+		-- in-game, the blurred world shows through (see g_menu_blur)
+		INIT == "pause_menu" and "bgcolor[#0B0C1070;true]" or "bgcolor[#0B0C10E6;true]",
 		formspec_show_hack and " " or "",
-		("box[0,0;%f,%f;#0E1015F2]box[%f,0;0.02,%f;#FFFFFF10]"):format(M + NW + M, H, M + NW + M, H),
+		("box[0,0;%f,%f;%s]box[%f,0;0.02,%f;#FFFFFF10]"):format(M + NW + M, H,
+				INIT == "pause_menu" and "#0E1015C8" or "#0E1015F2", M + NW + M, H),
 		-- Buttons without their own style (e.g. "Set") get the glass look
 		("style_type[button;border=false;bgimg=%s;bgimg_middle=10;padding=-10;textcolor=%s]"):format(
 				lantern.tex("lantern_button.png"), C.text),
@@ -776,7 +778,7 @@ local function get_formspec_lantern(dialogdata)
 	local back_pad = math.floor(0.95 * px)
 	add(("image[%f,%f;0.45,0.45;%s]"):format(M + 0.25, M + 0.15, lantern.tex("lantern_icon_back.png")),
 		lantern.button_style("back", "nav", "halign=left;textcolor=" .. C.muted, back_pad),
-		("button[%f,%f;%f,0.75;back;%s]"):format(M, M, NW, fgettext("Back to menu")),
+		("button[%f,%f;%f,0.75;back;%s]"):format(M, M, NW, INIT == "pause_menu" and fgettext("Back") or fgettext("Back to menu")),
 		lantern.heading(M + 0.1, M + 1.45, fgettext("Settings"), 1.8))
 
 	local sy = M + 2.2

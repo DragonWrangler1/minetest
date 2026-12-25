@@ -6,6 +6,7 @@ set(BUILTIN_COMMON_SRCS
 	common/filterlist.lua
 	common/information_formspecs.lua
 	common/item_s.lua
+	common/lantern.lua
 	common/math.lua
 	common/menu.lua
 	common/metatable.lua

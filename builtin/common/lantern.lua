@@ -1,7 +1,8 @@
 -- Luanti
 -- SPDX-License-Identifier: LGPL-2.1-or-later
 
--- Helpers for the "lantern" UI theme of the main menu (ui_theme setting).
+-- Helpers for the "lantern" UI theme (ui_theme setting), used by the main
+-- menu and the in-game settings dialog.
 -- Everything here only produces formspec strings; with ui_theme = classic
 -- the menu uses its traditional layout.
 
