@@ -387,8 +387,11 @@ void GameFormSpec::showPauseMenuLantern(const std::string &control_text)
 	const float W = 32.0f, H = 18.0f;
 	const float bx = 2.6f, bw = 6.0f, bh = 0.72f, gap = 0.1f;
 	std::ostringstream os;
-	os << "formspec_version[6]size[" << W << "," << H << ",false]padding[0,0]"
-		<< "position[0.5,0.5]anchor[0.5,0.5]bgcolor[#080B11B0;true]";
+	// no_prepend: games' prepends (e.g. a background9) would cover the whole screen
+	os << "formspec_version[6]size[" << W << "," << H << ",false]no_prepend[]padding[0,0]"
+		<< "position[0.5,0.5]anchor[0.5,0.5]bgcolor["
+		// the world behind is blurred when post-processing is on (see g_menu_blur)
+		<< (g_settings->getBool("enable_post_processing") ? "#080B1150" : "#080B11B0") << ";true]";
 
 	// Button column, vertically centered
 	int n_buttons = 5 + (simple_singleplayer_mode ? 0 : 1);

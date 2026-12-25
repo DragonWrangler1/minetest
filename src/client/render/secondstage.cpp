@@ -16,6 +16,27 @@
 #include <ICameraSceneNode.h>
 
 SceneCaptureState g_scene_capture;
+bool g_menu_blur = false;
+
+void MenuBlurStep::setRenderTarget(RenderTarget *target)
+{
+	m_output = target;
+	m_present->setRenderTarget(target);
+}
+
+void MenuBlurStep::run(PipelineContext &context)
+{
+	if (!g_menu_blur) {
+		m_merge->setRenderTarget(m_output);
+		m_merge->run(context);
+		return;
+	}
+	m_merge->setRenderTarget(m_merge_texture);
+	m_merge->run(context);
+	for (PostProcessingStep *step : m_blur)
+		step->run(context);
+	m_present->run(context);
+}
 RefractionCaptureState g_refraction;
 
 RefractionSetupStep::~RefractionSetupStep()
@@ -173,6 +194,9 @@ RenderStep *addPostProcessing(RenderPipeline *pipeline, RenderStep *previousStep
 	static const u8 TEXTURE_SSAO = 34;
 	static const u8 TEXTURE_TAA = 35; // 35..36
 	static const u8 TEXTURE_REFRACT = 37;
+	static const u8 TEXTURE_MENU_FULL = 38;
+	static const u8 TEXTURE_MENU_A = 39;
+	static const u8 TEXTURE_MENU_B = 40;
 
 	static const u8 TEXTURE_SCALE_DOWN = 10;
 	static const u8 TEXTURE_SCALE_UP = 20;
@@ -425,7 +449,6 @@ RenderStep *addPostProcessing(RenderPipeline *pipeline, RenderStep *previousStep
 	if (enable_ssao)
 		final_textures.push_back(TEXTURE_SSAO);
 	PostProcessingStep *effect = pipeline->createOwned<PostProcessingStep>(shader_id, final_textures);
-	pipeline->addStep(effect);
 	if (enable_ssaa)
 		effect->setBilinearFilter(0, true);
 	effect->setBilinearFilter(1, true);
@@ -433,11 +456,40 @@ RenderStep *addPostProcessing(RenderPipeline *pipeline, RenderStep *previousStep
 		effect->setBilinearFilter(3, true);
 	effect->setRenderSource(buffer);
 
+	// Blurred scene behind the pause menu (only drawn while it is open)
+	MenuBlurStep *menu_blur;
+	{
+		buffer->setTexture(TEXTURE_MENU_FULL, scale, "menu_blur_full", color_format);
+		buffer->setTexture(TEXTURE_MENU_A, scale * 0.25f, "menu_blur_a", color_format);
+		buffer->setTexture(TEXTURE_MENU_B, scale * 0.25f, "menu_blur_b", color_format);
+		auto *shaders = client->getShaderSource();
+		auto make = [&](const char *name, u8 from, u8 to) {
+			auto *step = pipeline->createOwned<PostProcessingStep>(shaders->getShaderRaw(name),
+					std::vector<u8> { from });
+			step->setBilinearFilter(0, true);
+			step->setRenderSource(buffer);
+			if (to != 255)
+				step->setRenderTarget(pipeline->createOwned<TextureBufferOutput>(buffer, to));
+			return step;
+		};
+		std::vector<PostProcessingStep *> blur {
+			make("menu_blur_down", TEXTURE_MENU_FULL, TEXTURE_MENU_A),
+			make("menu_blur_h", TEXTURE_MENU_A, TEXTURE_MENU_B),
+			make("menu_blur_v", TEXTURE_MENU_B, TEXTURE_MENU_A),
+			make("menu_blur_h", TEXTURE_MENU_A, TEXTURE_MENU_B),
+			make("menu_blur_v", TEXTURE_MENU_B, TEXTURE_MENU_A),
+		};
+		PostProcessingStep *present = make("menu_blur_present", TEXTURE_MENU_A, 255);
+		menu_blur = pipeline->createOwned<MenuBlurStep>(effect,
+				pipeline->createOwned<TextureBufferOutput>(buffer, TEXTURE_MENU_FULL), blur, present);
+		pipeline->addStep(menu_blur);
+	}
+
 	if (enable_auto_exposure) {
 		pipeline->addStep<SwapTexturesStep>(buffer, TEXTURE_EXPOSURE_1, TEXTURE_EXPOSURE_2);
 	}
 
-	return effect;
+	return menu_blur;
 }
 
 void ResolveMSAAStep::run(PipelineContext &context)

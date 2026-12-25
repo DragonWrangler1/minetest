@@ -44,6 +44,37 @@ private:
 };
 
 
+/**
+ * True while the scene should be shown blurred (the pause menu is open).
+ * Set by the game each frame before rendering.
+ */
+extern bool g_menu_blur;
+
+/**
+ * Wraps the final post-processing merge. Normally the merge draws straight to
+ * the output; while g_menu_blur is set it draws into a texture instead, which
+ * is downsampled, blurred and then drawn to the output.
+ */
+class MenuBlurStep : public RenderStep
+{
+public:
+	MenuBlurStep(PostProcessingStep *merge, RenderTarget *merge_texture,
+			const std::vector<PostProcessingStep *> &blur, PostProcessingStep *present) :
+		m_merge(merge), m_merge_texture(merge_texture), m_blur(blur), m_present(present)
+	{}
+
+	void setRenderSource(RenderSource *source) override {}
+	void setRenderTarget(RenderTarget *target) override;
+	void run(PipelineContext &context) override;
+
+private:
+	PostProcessingStep *m_merge;
+	RenderTarget *m_merge_texture;
+	std::vector<PostProcessingStep *> m_blur;
+	PostProcessingStep *m_present;
+	RenderTarget *m_output { nullptr };
+};
+
 class ResolveMSAAStep : public TrivialRenderStep
 {
 public:

@@ -25,6 +25,7 @@
 #include "gui/guiChatConsole.h"
 #include "texturesource.h"
 #include "gui/mainmenumanager.h"
+#include "gui/guiTheme.h"
 #include "gui/profilergraph.h"
 #include "localplayer.h"
 #include "minimap.h"
@@ -3997,6 +3998,10 @@ void Game::drawScene(ProfilerGraph *graph, RunStats *stats)
 	TimeTaker tt_draw("Draw scene", nullptr, PRECISION_MICRO);
 	this->driver->beginScene(true, true, sky_color);
 
+	// Blur the world behind the pause menu (and its submenus)
+	g_menu_blur = gui_theme::isLantern() && g_menumgr.pausesGame() &&
+			g_settings->getBool("enable_post_processing");
+
 	const LocalPlayer *player = this->client->getEnv().getLocalPlayer();
 	bool draw_wield_tool = (this->m_game_ui->m_flags.show_hud &&
 			(player->hud_flags & HUD_FLAG_WIELDITEM_VISIBLE) &&
@@ -4008,7 +4013,12 @@ void Game::drawScene(ProfilerGraph *graph, RunStats *stats)
 	if (isTouchShootlineUsed())
 		draw_crosshair = false;
 
-	this->m_rendering_engine->draw_scene(sky_color, this->m_game_ui->m_flags.show_hud,
+	// The HUD stays out of the blurred backdrop of the pause menu
+	bool show_hud = this->m_game_ui->m_flags.show_hud && !g_menu_blur;
+	if (g_menu_blur)
+		draw_wield_tool = draw_crosshair = false;
+
+	this->m_rendering_engine->draw_scene(sky_color, show_hud,
 			draw_wield_tool, draw_crosshair);
 
 	/*
