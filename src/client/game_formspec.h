@@ -39,6 +39,7 @@ struct GameFormSpec
 	void showDeathFormspecLegacy();
 	// Shows the hardcoded "main" pause menu.
 	void showPauseMenu();
+	void showPauseMenuLantern(const std::string &control_text);
 
 	void update();
 	void disableDebugView();

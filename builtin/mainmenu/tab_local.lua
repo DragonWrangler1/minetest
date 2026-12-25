@@ -106,8 +106,8 @@ function singleplayer_refresh_gamebar()
 				if not g then
 					return
 				end
-				bar.pos = {x = g.nav_x, y = g.nav_bottom + 1.2}
-				bar.size = {x = g.nav_w, y = g.y + g.h - bar.pos.y}
+				bar.pos = {x = g.nav_x, y = g.nav_bottom + lantern.dp(48, g.px)}
+				bar.size = {x = g.nav_w, y = g.nav_y_max - bar.pos.y}
 				bar.lantern.px = g.px
 			end,
 			px = 50,
@@ -195,10 +195,17 @@ local function get_formspec_lantern(tabview, name, tabdata)
 		return table.concat(fs)
 	end
 
-	local new_w = math.max(3.0, lantern.text_width(fgettext_ne("New world"), g.px) + 1.0)
-	add(lantern.button_style("world_create", "light", "font=bold"),
-		("button[%f,%f;%f,%f;world_create;%s]"):format(g.x + g.w - new_w, g.y,
-			new_w, math.max(0.85, lantern.line_height(g.px) * 1.5), fgettext("New world")))
+	local function dp(v) return lantern.dp(v, g.px) end
+	local bh = dp(34)
+	local function bw(label, extra)
+		return lantern.text_width(label, g.px) + dp(32 + (extra or 0))
+	end
+
+	local new_label = fgettext_ne("New world")
+	local new_w = bw("+  " .. new_label)
+	add(lantern.button_style("world_create", "secondary", "font=bold"),
+		("button[%f,%f;%f,%f;world_create;%s]"):format(g.x + g.w - new_w, g.y + dp(4),
+			new_w, bh, "+  " .. core.formspec_escape(new_label)))
 
 	local index = core.get_textlist_index("sp_worlds") or filterlist.get_current_index(menudata.worldlist,
 				tonumber(core.settings:get("mainmenu_last_selected_world"))) or 0
@@ -216,87 +223,96 @@ local function get_formspec_lantern(tabview, name, tabdata)
 
 	-- "Continue" card for the selected world
 	local lh = lantern.line_height(g.px, 0.5)
-	local cy = g.y + 1.35
-	local ch = math.max(4.2, math.min(5.2, g.h * 0.4))
-	local bh = math.max(0.95, lh * 1.6)
-	-- vertical positions inside the card, based on the font size
-	local y_caption = cy + 0.3 + lh * 0.5
-	local y_name = y_caption + lh * 1.6
-	local y_info = y_name + lh * 1.25
-	local y_toggles = y_info + lh * 1.1
-	local y_buttons = math.max(y_toggles + lh * 0.9, cy + ch - bh - 0.35)
-	ch = y_buttons + bh + 0.35 - cy
+	local cy = g.y + dp(64)
+	local pad = dp(30)
+	local y_caption = cy + pad + lh * 0.4
+	local y_name = y_caption + lh * 1.5
+	local y_info = y_name + lh * 1.3
+	local y_toggles = y_info + lh * 1.5
+	local ch = math.max(dp(268), y_toggles + lh + dp(24) + bh + pad - cy)
+	local y_buttons = cy + ch - pad - bh
 
-	local tw = math.min(g.w * 0.4, (ch - 0.3) * 16 / 9)
-	tw = math.max(4, math.min(tw, g.w - 1.2 - 11.5))
+	local tw = math.min(dp(400), g.w * 0.34)
 
 	add(lantern.panel(g.x, cy, g.w, ch))
 	local thumb = lantern.game_thumbnail(game)
+	local ti = dp(1)
 	if thumb then
-		add(("image[%f,%f;%f,%f;%s]"):format(g.x + 0.15, cy + 0.15, tw, ch - 0.3,
+		add(("image[%f,%f;%f,%f;%s]"):format(g.x + ti, cy + ti, tw, ch - 2 * ti,
 				core.formspec_escape(thumb)))
 	else
-		add(("image[%f,%f;%f,%f;%s]"):format(g.x + 0.15, cy + 0.15, tw, ch - 0.3,
+		add(("image[%f,%f;%f,%f;%s]"):format(g.x + ti, cy + ti, tw, ch - 2 * ti,
 				lantern.tex("lantern_world_tile.png")))
 		if game and (game.menuicon_path or "") ~= "" then
-			local is = math.min(1.8, (ch - 0.3) * 0.4)
-			add(("image[%f,%f;%f,%f;%s]"):format(g.x + 0.15 + (tw - is) / 2,
-					cy + 0.15 + (ch - 0.3 - is) / 2 - lh * 0.6, is, is,
+			local is = math.min(dp(96), ch * 0.4)
+			add(("image[%f,%f;%f,%f;%s]"):format(g.x + (tw - is) / 2,
+					cy + (ch - is) / 2 - lh * 0.6, is, is,
 					core.formspec_escape(game.menuicon_path)))
 		end
 		if game then
-			add(("style_type[label;font=bold;textcolor=%s;halign=center]label[%f,%f;%f,%f;%s]"):format(
-					C.muted, g.x + 0.15, cy + ch - 0.4 - lh * 1.6, tw, lh,
-					core.formspec_escape(game.title or game.id)),
-				"style_type[label;font=;textcolor=;halign=]")
+			add(("style_type[label;font=bold;textcolor=%s;font_size=*0.9]label[%f,%f;%s]"):format(
+					C.muted, g.x + tw / 2 - lantern.text_width(game.title or game.id, g.px, 0.9) / 2,
+					cy + ch - dp(36), core.formspec_escape(game.title or game.id)),
+				"style_type[label;font=;textcolor=;font_size=]")
 		end
 	end
 
-	local rx = g.x + tw + 0.8
+	local rx = g.x + tw + dp(36)
 	add(lantern.caption(rx, y_caption, world and fgettext("CONTINUE") or fgettext("NO WORLD SELECTED"),
 			C.amber))
 	if world then
-		add(lantern.heading(rx, y_name, core.formspec_escape(world.name), 2.1))
+		add(lantern.heading(rx, y_name, core.formspec_escape(world.name), 1.9))
 		local info = {}
 		if game then
 			info[#info + 1] = game.title or game.id
 		else
 			info[#info + 1] = world.gameid
 		end
-		info[#info + 1] = core.settings:get_bool("creative_mode") and fgettext_ne("Creative Mode")
+		info[#info + 1] = core.settings:get_bool("creative_mode") and fgettext_ne("Creative")
 				or fgettext_ne("Survival")
-		add(("style_type[label;textcolor=%s]label[%f,%f;%s]style_type[label;textcolor=]"):format(
+		if hosting then
+			info[#info + 1] = fgettext_ne("Hosting a server")
+		end
+		add(("style_type[label;textcolor=%s;font_size=*0.9]label[%f,%f;%s]style_type[label;textcolor=;font_size=]"):format(
 				C.muted, rx, y_info, core.formspec_escape(table.concat(info, "  ·  "))))
 
-		-- Toggles
+		-- Toggles: switch + label
 		local tx = rx
-		local function toggle(cbname, label, setting)
-			add(("checkbox[%f,%f;%s;%s;%s]"):format(tx, y_toggles, cbname, label,
-					dump(core.settings:get_bool(setting))))
-			tx = tx + lantern.text_width(label, g.px) + 1.0
+		local sw_w, sw_h = dp(34), dp(20)
+		local function toggle(name, label, setting)
+			local on = core.settings:get_bool(setting)
+			add(("style[%s;border=false;bgimg=;bgcolor=#0000;padding=0]"):format(name),
+				("image_button[%f,%f;%f,%f;%s;%s;]"):format(tx, y_toggles - sw_h / 2, sw_w, sw_h,
+					lantern.tex(on and "lantern_switch_on.png" or "lantern_switch_off.png"), name),
+				("style[%s_l;border=false;bgimg=;bgcolor=#0000;padding=0;halign=left;textcolor=%s]"):format(
+					name, C.text),
+				("button[%f,%f;%f,%f;%s_l;%s]"):format(tx + sw_w + dp(10), y_toggles - sw_h / 2 - dp(4),
+					lantern.text_width(label, g.px) + dp(8), sw_h + dp(8), name, label))
+			tx = tx + sw_w + dp(10) + lantern.text_width(label, g.px) + dp(28)
 		end
 		if disabled_settings["creative_mode"] == nil then
-			toggle("cb_creative_mode", fgettext("Creative Mode"), "creative_mode")
+			toggle("sw_creative_mode", fgettext("Creative"), "creative_mode")
 		end
 		if disabled_settings["enable_damage"] == nil then
-			toggle("cb_enable_damage", fgettext("Enable Damage"), "enable_damage")
+			toggle("sw_enable_damage", fgettext("Damage"), "enable_damage")
 		end
 		if disabled_settings["enable_server"] == nil then
-			toggle("cb_server", fgettext("Host Server"), "enable_server")
+			toggle("sw_server", fgettext("Host server"), "enable_server")
 		end
 
 		-- Actions
-		local by = y_buttons
-		local play_label = hosting and fgettext("Host Game") or fgettext("Play Game")
-		local bw1 = math.max(3.2, lantern.text_width(play_label, g.px, 1.1) + 1.2)
-		local bw2 = math.max(2.6, lantern.text_width(fgettext_ne("Select Mods"), g.px) + 1.0)
-		local bw3 = math.max(2.0, lantern.text_width(fgettext_ne("Delete"), g.px) + 1.0)
-		add(lantern.button_style("play", "primary", "font=bold;font_size=*1.1"),
-			("button[%f,%f;%f,%f;play;%s]"):format(rx, by, bw1, bh, play_label),
-			lantern.button_style("world_configure,world_delete", "secondary"),
-			("button[%f,%f;%f,%f;world_configure;%s]"):format(rx + bw1 + 0.25, by, bw2, bh,
-				fgettext("Select Mods")),
-			("button[%f,%f;%f,%f;world_delete;%s]"):format(rx + bw1 + bw2 + 0.5, by, bw3, bh,
+		local play_label = hosting and fgettext_ne("Host") or fgettext_ne("Play")
+		local bw1 = bw(play_label, 16)
+		local bw2 = bw(fgettext_ne("Mods"))
+		local bw3 = bw(fgettext_ne("Delete"))
+		add(lantern.button_style("play", "primary", "font=bold"),
+			("button[%f,%f;%f,%f;play;%s]"):format(rx, y_buttons, bw1, bh,
+				core.formspec_escape(play_label)),
+			lantern.button_style("world_configure", "secondary"),
+			("button[%f,%f;%f,%f;world_configure;%s]"):format(rx + bw1 + dp(10), y_buttons, bw2, bh,
+				fgettext("Mods")),
+			lantern.button_style("world_delete", "secondary", "textcolor=#E58A7B"),
+			("button[%f,%f;%f,%f;world_delete;%s]"):format(g.x + g.w - pad - bw3, y_buttons, bw3, bh,
 				fgettext("Delete")))
 	else
 		add(("style_type[label;textcolor=%s]label[%f,%f;%s]style_type[label;textcolor=]"):format(
@@ -305,29 +321,34 @@ local function get_formspec_lantern(tabview, name, tabdata)
 	end
 
 	-- World list (and server options when hosting)
-	local ly = cy + ch + 0.3 + lh * 0.6
-	local list_h = g.y + g.h - ly - 0.35
-	local lw = hosting and (g.w - 6.6) or g.w
-	add(lantern.caption(g.x, ly, fgettext("ALL WORLDS")),
+	local ly = cy + ch + dp(22) + lh * 0.5
+	local list_h = g.y + g.h - ly - dp(16)
+	local lw = hosting and (g.w - dp(380)) or g.w
+	add(lantern.caption(g.x, ly, fgettext("ALL WORLDS · $1", list and #list or 0)),
 		("style_type[label;textcolor=%s;font_size=*0.85]label[%f,%f;%s]style_type[label;textcolor=;font_size=]"):format(
 			C.dim, g.x + lw - 0.1 - lantern.text_width(fgettext_ne("Double-click a world to play"), g.px, 0.85),
 			ly, fgettext("Double-click a world to play")),
-		lantern.panel(g.x, ly + 0.35, lw, list_h, "lantern_glass.png"),
-		("textlist[%f,%f;%f,%f;sp_worlds;%s;%d;true]"):format(g.x + 0.25, ly + 0.55,
-			lw - 0.5, list_h - 0.4, menu_render_worldlist(), index))
+		lantern.panel(g.x, ly + dp(16), lw, list_h, "lantern_glass.png"),
+		("textlist[%f,%f;%f,%f;sp_worlds;%s;%d;true]"):format(g.x + dp(12), ly + dp(26),
+			lw - dp(24), list_h - dp(20), menu_render_worldlist(), index))
 
 	if hosting then
-		local sx = g.x + lw + 0.4
-		local sw = g.w - lw - 0.4
+		local sx = g.x + lw + dp(20)
+		local sw = g.w - lw - dp(20)
 		add(lantern.caption(sx, ly, fgettext("SERVER")),
-			lantern.panel(sx, ly + 0.35, sw, list_h, "lantern_glass.png"))
-		local fx, fw = sx + 0.3, sw - 0.6
-		local step = math.max(1.35, lh * 2.7)
-		local fh = math.max(0.75, lh * 1.4)
-		local y = ly + 0.35 + math.max(0.45, lh * 0.9)
-		add(("checkbox[%f,%f;cb_server_announce;%s;%s]"):format(fx, y,
-				fgettext("Announce Server"), dump(core.settings:get_bool("server_announce"))))
-		y = y + math.max(0.95, lh * 1.6) + lh * 0.6
+			lantern.panel(sx, ly + dp(16), sw, list_h, "lantern_glass.png"))
+		local fx, fw = sx + dp(20), sw - dp(40)
+		local fh = dp(34)
+		local step = fh + lh * 1.3
+		local y = ly + dp(16) + dp(20) + dp(10)
+		local on = core.settings:get_bool("server_announce")
+		add("style[sw_server_announce;border=false;bgimg=;bgcolor=#0000;padding=0]",
+			("image_button[%f,%f;%f,%f;%s;sw_server_announce;]"):format(fx, y - dp(10), dp(34), dp(20),
+				lantern.tex(on and "lantern_switch_on.png" or "lantern_switch_off.png")),
+			("style[sw_server_announce_l;border=false;bgimg=;bgcolor=#0000;padding=0;halign=left;textcolor=%s]"):format(C.text),
+			("button[%f,%f;%f,%f;sw_server_announce_l;%s]"):format(fx + dp(44), y - dp(14), fw - dp(44), dp(28),
+				fgettext("Announce to server list")))
+		y = y + lh * 1.5
 		add(("field[%f,%f;%f,%f;te_playername;%s;%s]"):format(fx, y, fw, fh,
 				fgettext("Name"), core.formspec_escape(current_name)))
 		y = y + step
@@ -335,9 +356,9 @@ local function get_formspec_lantern(tabview, name, tabdata)
 		y = y + step
 		local bind_addr = core.settings:get("bind_address")
 		if bind_addr ~= nil and bind_addr ~= "" then
-			add(("field[%f,%f;%f,%f;te_serveraddr;%s;%s]"):format(fx, y, fw - 1.6, fh,
+			add(("field[%f,%f;%f,%f;te_serveraddr;%s;%s]"):format(fx, y, fw - dp(110), fh,
 					fgettext("Bind Address"), core.formspec_escape(bind_addr)),
-				("field[%f,%f;1.4,%f;te_serverport;%s;%s]"):format(fx + fw - 1.4, y, fh,
+				("field[%f,%f;%f,%f;te_serverport;%s;%s]"):format(fx + fw - dp(96), y, dp(96), fh,
 					fgettext("Port"), core.formspec_escape(current_port)))
 		else
 			add(("field[%f,%f;%f,%f;te_serverport;%s;%s]"):format(fx, y, fw, fh,
@@ -475,6 +496,23 @@ local function get_formspec(tabview, name, tabdata)
 	return retval
 end
 
+local switch_map = {
+	{"sw_creative_mode", "cb_creative_mode", "creative_mode"},
+	{"sw_enable_damage", "cb_enable_damage", "enable_damage"},
+	{"sw_server", "cb_server", "enable_server"},
+	{"sw_server_announce", "cb_server_announce", "server_announce"},
+}
+local function pairs_switches()
+	local i = 0
+	return function()
+		i = i + 1
+		local e = switch_map[i]
+		if e then
+			return e[1], e[2], e[3]
+		end
+	end
+end
+
 local function main_button_handler(this, fields, name, tabdata)
 
 	assert(name == "local")
@@ -493,6 +531,13 @@ local function main_button_handler(this, fields, name, tabdata)
 	end
 
 	local world_doubleclick = false
+
+	-- lantern switches toggle the same settings as the classic checkboxes
+	for sw, cb, setting in pairs_switches() do
+		if fields[sw] or fields[sw .. "_l"] then
+			fields[cb] = tostring(not core.settings:get_bool(setting))
+		end
+	end
 
 	if fields["te_playername"] then
 		current_name = fields["te_playername"]

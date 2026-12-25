@@ -65,7 +65,7 @@ local function get_formspec_lantern(self, tab)
 	local CW = W - x0 - M
 
 	self.lantern = { x = x0, y = M, w = CW, h = H - 2 * M, px = px,
-		W = W, H = H, nav_x = M, nav_w = NW }
+		W = W, H = H, nav_x = M, nav_w = NW, nav_y_max = H - M - lantern.dp(48, px) }
 
 	local content = tab.get_formspec(self, tab.name, tab.tabdata, tab.tabsize)
 
@@ -75,28 +75,43 @@ local function get_formspec_lantern(self, tab)
 		lantern.shade(),
 	}
 
-	-- Title
-	local version = core.get_version()
-	fs[#fs + 1] = ("style_type[label;font=bold;font_size=*2.1;textcolor=%s]label[%f,%f;%s]"):format(
-			C.text, M, M + 0.3, "M I N E T E S T")
-	fs[#fs + 1] = ("style_type[label;font=bold;font_size=*0.85;textcolor=%s]label[%f,%f;%s]"):format(
-			lantern.colors.amber, M + 0.03, M + 0.8, "R E M A S T E R E D")
-	fs[#fs + 1] = ("style_type[label;font=;font_size=*0.8;textcolor=%s]label[%f,%f;%s]"):format(
-			C.dim, M + 0.03, M + 1.2, core.formspec_escape(version.hash or version.string))
+	local function dp(v) return lantern.dp(v, px) end
+
+	-- Sidebar backdrop
+	local SW = M + NW + M * 0.5
+	fs[#fs + 1] = ("box[0,0;%f,%f;#080B118C]box[%f,0;%f,%f;#FFFFFF0F]"):format(
+			SW, H, SW, dp(1), H)
+
+	-- Brand: logo, wordmark and edition
+	local logo_s = dp(38)
+	local by = M + 0.1
+	fs[#fs + 1] = ("image[%f,%f;%f,%f;%s]"):format(M, by, logo_s, logo_s,
+			core.formspec_escape(defaulttexturedir .. "logo.png"))
+	local tx = M + logo_s + dp(12)
+	fs[#fs + 1] = ("style_type[label;font=bold;font_size=*1.45;textcolor=%s]label[%f,%f;%s]"):format(
+			C.text, tx, by + logo_s * 0.3, "M I N E T E S T")
+	fs[#fs + 1] = ("style_type[label;font=bold;font_size=*0.7;textcolor=%s]label[%f,%f;%s]"):format(
+			C.amber, tx + dp(1), by + logo_s * 0.82, "R E M A S T E R E D")
 	fs[#fs + 1] = "style_type[label;font=;font_size=;textcolor=]"
 
 	-- Navigation
-	local item_h = 0.95
-	local y = M + 1.9
-	local icon_s = 0.5
-	local text_pad = math.floor((0.3 + icon_s + 0.35) * px)
-	local function nav_item(name, caption, icon, selected)
-		fs[#fs + 1] = ("image[%f,%f;%f,%f;%s]"):format(M + 0.3, y + (item_h - icon_s) / 2,
+	local item_h = dp(40)
+	local y = by + logo_s + dp(44)
+	local icon_s = dp(18)
+	local function nav_item(name, caption, icon, selected, badge)
+		fs[#fs + 1] = lantern.button_style(name, selected and "nav_selected" or "nav")
+		fs[#fs + 1] = ("button[%f,%f;%f,%f;%s;]"):format(M, y, NW, item_h, name)
+		fs[#fs + 1] = ("style_type[label;textcolor=%s%s]label[%f,%f;%s]style_type[label;textcolor=;font=]"):format(
+				selected and C.amber_light or C.nav_text, selected and ";font=bold" or "",
+				M + dp(14 + 18 + 14), y + item_h / 2, caption)
+		fs[#fs + 1] = ("image[%f,%f;%f,%f;%s]"):format(M + dp(14), y + (item_h - icon_s) / 2,
 				icon_s, icon_s, lantern.tex(icon))
-		fs[#fs + 1] = lantern.button_style(name, selected and "nav_selected" or "nav",
-				"halign=left" .. (selected and ";font=bold" or ""), text_pad)
-		fs[#fs + 1] = ("button[%f,%f;%f,%f;%s;%s]"):format(M, y, NW, item_h, name, caption)
-		y = y + item_h + 0.12
+		if badge then
+			fs[#fs + 1] = ("style_type[label;font_size=*0.8;textcolor=%s]label[%f,%f;%s]"):format(
+					C.dim, M + NW - dp(14) - lantern.text_width(badge, px, 0.8), y + item_h / 2, badge)
+			fs[#fs + 1] = "style_type[label;font_size=;textcolor=]"
+		end
+		y = y + item_h + dp(4)
 	end
 
 	local icons = {
@@ -105,17 +120,47 @@ local function get_formspec_lantern(self, tab)
 		content = "lantern_icon_layers.png",
 		about = "lantern_icon_info.png",
 	}
-	for i = 1, #self.tablist do
-		local caption = self.tablist[i].caption
+	local nav_captions = {
+		["local"] = fgettext("Singleplayer"),
+		online = fgettext("Multiplayer"),
+	}
+	local function tab_item(i)
+		local t = self.tablist[i]
+		local caption = t.caption
 		if type(caption) == "function" then
 			caption = caption(self)
 		end
-		nav_item("lantern_nav_" .. i, caption, icons[self.tablist[i].name] or "lantern_icon_play.png",
-				i == self.last_tab_index)
+		-- "Content [3]" -> "Content" with a "3 updates" badge
+		local badge
+		local base, count = caption:match("^(.-)%s*\\?%[(%d+)\\?%]$")
+		if base then
+			caption = base
+			badge = fgettext("$1 updates", count)
+		end
+		nav_item("lantern_nav_" .. i, nav_captions[t.name] or caption,
+				icons[t.name] or "lantern_icon_play.png", i == self.last_tab_index, badge)
+	end
+	local about_index
+	for i = 1, #self.tablist do
+		if self.tablist[i].name == "about" then
+			about_index = i
+		else
+			tab_item(i)
+		end
 	end
 	if self.end_button then
 		nav_item(self.end_button.name, self.end_button.label, "lantern_icon_gear.png", false)
 	end
+	if about_index then
+		tab_item(about_index)
+	end
+
+	-- Version, bottom of the sidebar
+	local version = core.get_version()
+	fs[#fs + 1] = ("style_type[label;font_size=*0.8;textcolor=%s]label[%f,%f;%s]label[%f,%f;%s]"):format(
+			C.dim, M, H - M - dp(26), core.formspec_escape(version.display_name or version.project),
+			M, H - M - dp(8), core.formspec_escape(version.hash or version.string))
+	fs[#fs + 1] = "style_type[label;font_size=;textcolor=]"
 	self.lantern.nav_bottom = y
 
 	-- Content

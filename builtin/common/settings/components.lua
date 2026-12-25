@@ -168,9 +168,33 @@ local function make_field(converter, validator, stringifier)
 			info_text = setting.comment,
 			setting = setting,
 
-			get_formspec = function(self, avail_w)
+			get_formspec = function(self, avail_w, ctx)
 				local value = core.settings:get(setting.name) or setting.default
 				self.resettable = core.settings:has(setting.name)
+
+				if ctx and ctx.lantern then
+					-- One compact row: label on the left, input + small Set button on the right
+					local h = 0.75
+					local full_w = ctx.full_w or avail_w
+					local set_w = math.max(0.9, #fgettext_ne("Set") * ctx.char_w + 0.5)
+					local in_w = setting.type == "string" and math.min(5.5, full_w * 0.5) or 2.0
+					local x = full_w - set_w - 0.1 - in_w
+					local set_name = "set_" .. setting.name
+					return table.concat({
+						("label[0,%f;%s]"):format(h / 2, get_label(setting)),
+						("box[%f,0.1;%f,0.55;#0E131DFF]"):format(x, in_w),
+						("image[%f,0.1;%f,0.55;%s;8]"):format(x, in_w, tex("lantern_glass.png")),
+						("style[%s;border=false;textcolor=%s]"):format(setting.name, C.text),
+						("field[%f,0.1;%f,0.55;%s;;%s]"):format(x + 0.1, in_w - 0.2, setting.name,
+								core.formspec_escape(value)),
+						("field_close_on_enter[%s;false]"):format(setting.name),
+						("style[%s;border=false;bgimg=%s;bgimg_middle=10;padding=-10;textcolor=%s]"):format(
+								set_name, tex("lantern_button.png"), C.text),
+						("style[%s:hovered;bgimg=%s]"):format(set_name, tex("lantern_button_hovered.png")),
+						("button[%f,0.1;%f,0.55;%s;%s]"):format(full_w - set_w, set_w, set_name, fgettext("Set")),
+						("box[0,%f;%f,0.02;#FFFFFF0F]"):format(h + 0.1, full_w),
+					}), h
+				end
 
 				local fs = ("field[0,0.3;%f,0.8;%s;%s;%s]"):format(
 					avail_w - 1.5, setting.name, get_label(setting), core.formspec_escape(value))
@@ -318,6 +342,15 @@ function make.enum(setting)
 					fs[#fs + 1] = ("box[0,%f;%f,0.02;#FFFFFF0F]"):format(h + 0.1, full_w)
 					return table.concat(fs), h
 				end
+			end
+
+			if ctx and ctx.lantern then
+				local h = 0.75
+				local full_w = ctx.full_w or avail_w
+				local dw = math.min(4.5, full_w * 0.45)
+				return ("label[0,%f;%s]dropdown[%f,0.1;%f,0.55;%s;%s;%d;true]box[0,%f;%f,0.02;#FFFFFF0F]"):format(
+						h / 2, get_label(setting), full_w - dw, dw, setting.name,
+						table.concat(items, ","), selected_idx, h + 0.1, full_w), h
 			end
 
 			local fs = "label[0,0.1;" .. get_label(setting) .. "]"

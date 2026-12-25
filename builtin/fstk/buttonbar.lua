@@ -16,21 +16,21 @@ local function buttonbar_formspec_lantern(self)
 	if self.lantern.update then
 		self.lantern.update(self)
 	end
-	local pill_h = 0.7
-	local gap = 0.15
+	local px = self.lantern.px
+	local pill_h = lantern.dp(30, px)
+	local gap = lantern.dp(6, px)
 	local rows = math.max(1, math.floor((self.size.y + gap) / (pill_h + gap)))
 	local selected = self.lantern.selected and self.lantern.selected()
-	local px = self.lantern.px
 
 	-- Lay out all buttons into pages of `rows` rows
-	local nav_w = 0.7
+	local nav_w = pill_h
 	local function layout(avail)
 		local pages = {{}}
 		local x, row = 0, 1
 		for _, btn in ipairs(self.buttons) do
 			local label = btn.lantern_caption or btn.caption
-			local w = math.min(avail, math.max(0.9,
-					lantern.text_width(label, px) + 0.6))
+			local w = math.min(avail, math.max(pill_h,
+					lantern.text_width(label, px, 0.85) + lantern.dp(24, px)))
 			if x > 0 and x + w > avail + 1e-3 then
 				x, row = 0, row + 1
 				if row > rows then
@@ -55,13 +55,13 @@ local function buttonbar_formspec_lantern(self)
 
 	local fs = {}
 	if self.lantern.caption then
-		fs[#fs + 1] = lantern.caption(self.pos.x, self.pos.y - 0.4, self.lantern.caption)
+		fs[#fs + 1] = lantern.caption(self.pos.x, self.pos.y - lantern.dp(16, px), self.lantern.caption)
 	end
 	for _, item in ipairs(pages[self.cur_page]) do
 		local name = item.btn.name
 		fs[#fs + 1] = lantern.button_style(name,
 				name == selected and "pill_selected" or "pill",
-				name == selected and "font=bold" or nil)
+				name == selected and "font=bold;font_size=*0.85" or "font_size=*0.85")
 		fs[#fs + 1] = ("button[%f,%f;%f,%f;%s;%s]tooltip[%s;%s]"):format(
 				self.pos.x + item.x, self.pos.y + item.y, item.w, pill_h,
 				name, item.label, name, item.btn.tooltip)

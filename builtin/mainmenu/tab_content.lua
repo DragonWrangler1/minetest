@@ -62,6 +62,261 @@ local function on_change(type)
 	end
 end
 
+
+local function find_screenshot(pkg)
+	for _, ext in ipairs({ "png", "jpg", "jpeg" }) do
+		local path = pkg.path .. DIR_DELIM .. "screenshot." .. ext
+		local f = io.open(path, "r")
+		if f then
+			f:close()
+			return path
+		end
+	end
+	return defaulttexturedir .. "no_screenshot.png"
+end
+
+local function truncate(text, max_w, px, scale)
+	if lantern.text_width(text, px, scale) <= max_w then
+		return text
+	end
+	while #text > 1 and lantern.text_width(text .. "…", px, scale) > max_w do
+		text = text:sub(1, -2)
+	end
+	return text .. "…"
+end
+
+-- "lantern" layout: pills for the three kinds, a scrolling grid of cards
+-- and a details panel for the selected package.
+local function get_formspec_lantern(tabview, tabdata, subtab_key, update_icons, update_count)
+	local g = tabview.lantern
+	local C = lantern.colors
+	local function dp(v) return lantern.dp(v, g.px) end
+	local fs = {}
+	local function add(...)
+		for i = 1, select("#", ...) do
+			fs[#fs + 1] = select(i, ...)
+		end
+	end
+	local lh = lantern.line_height(g.px, 0.5)
+	local bh = dp(34)
+	local function bw(label, extra)
+		return lantern.text_width(label, g.px) + dp(32 + (extra or 0))
+	end
+
+	-- Header
+	add(lantern.heading(g.x, g.y + 0.4, fgettext("Content"), 2.0))
+	local x = g.x + g.w
+	local cdb_label = fgettext_ne("Browse ContentDB")
+	local cw = bw(cdb_label)
+	x = x - cw
+	add(lantern.button_style("btn_contentdb", "primary", "font=bold"),
+		("button[%f,%f;%f,%f;btn_contentdb;%s]"):format(x, g.y + dp(4), cw, bh,
+			core.formspec_escape(cdb_label)))
+	if update_count > 0 then
+		local ul = fgettext_ne("Updates · $1", update_count)
+		local uw = bw(ul)
+		x = x - dp(10) - uw
+		add(lantern.button_style("btn_contentdb_updates", "secondary"),
+			("button[%f,%f;%f,%f;btn_contentdb_updates;%s]"):format(x, g.y + dp(4), uw, bh,
+				core.formspec_escape(ul)))
+	end
+
+	-- Kind pills + filter
+	local counts = { games = #pkgmgr.games, txps = #pkgmgr.texture_packs, mods = 0 }
+	for _, m in ipairs(pkgmgr.global_mods:get_list()) do
+		if not m.modpack or m.modpack == "" then
+			counts.mods = counts.mods + 1
+		end
+	end
+	local pills = {
+		{ fgettext_ne("Games"), counts.games },
+		{ fgettext_ne("Mods"), counts.mods },
+		{ fgettext_ne("Texture packs"), counts.txps },
+	}
+	local py = g.y + dp(64)
+	local px_ = g.x
+	for i, p in ipairs(pills) do
+		local label = p[1] .. " · " .. p[2]
+		local w = lantern.text_width(label, g.px, 0.9) + dp(28)
+		local sel = i == tabdata.subtab
+		local name = "content_sub_" .. i
+		add(lantern.button_style(name, sel and "pill_selected" or "pill",
+				sel and "font=bold;font_size=*0.9" or "font_size=*0.9"),
+			("button[%f,%f;%f,%f;%s;%s]"):format(px_, py, w, dp(30), name, core.formspec_escape(label)))
+		px_ = px_ + w + dp(8)
+	end
+	local fw = dp(240)
+	add(lantern.panel(g.x + g.w - fw, py - dp(2), fw, bh, "lantern_glass.png"),
+		("style[content_filter;border=false;textcolor=%s]"):format(C.text),
+		("field[%f,%f;%f,%f;content_filter;;%s]"):format(g.x + g.w - fw + dp(8), py - dp(2), fw - dp(16), bh,
+			core.formspec_escape(tabdata.filter or "")),
+		"field_enter_after_edit[content_filter;true]",
+		("field_close_on_enter[content_filter;false]"))
+	if (tabdata.filter or "") == "" then
+		add(("style_type[label;textcolor=%s;font_size=*0.9]label[%f,%f;%s]style_type[label;textcolor=;font_size=]"):format(
+				C.dim, g.x + g.w - fw + dp(14), py + bh / 2 - dp(2), fgettext("Filter installed…")))
+	end
+
+	-- Geometry
+	local DW = math.max(dp(340), math.min(dp(380), g.w * 0.3))
+	local LW = g.w - DW - dp(20)
+	local top = py + bh + dp(18)
+	local view_h = g.y + g.h - top
+
+	-- Cards
+	local list = packages:get_list()
+	local query = (tabdata.filter or ""):lower()
+	local cards = {}
+	for i, pkg in ipairs(list) do
+		local title = pkg.title or pkg.name
+		if (not pkg.modpack or pkg.modpack == "") and
+				(query == "" or title:lower():find(query, 1, true) or pkg.name:lower():find(query, 1, true)) then
+			cards[#cards + 1] = i
+		end
+	end
+	local cols = LW >= dp(760) and 3 or 2
+	local gap = dp(14)
+	local card_w = (LW - dp(16) - gap * (cols - 1)) / cols
+	local img_h = card_w * 0.42
+	local card_h = img_h + dp(14) + lh * 2.4
+	local rows = math.ceil(#cards / cols)
+	local content_h = rows * (card_h + gap)
+	local scroll_max = math.max(0, content_h - view_h)
+	local factor = 0.05
+	local scroll = math.min(tabdata.scroll or 0, math.ceil(scroll_max / factor))
+
+	add(("scroll_container[%f,%f;%f,%f;content_scroll;vertical;%f]"):format(g.x, top, LW - dp(16) + dp(2), view_h, factor))
+	for n, i in ipairs(cards) do
+		local pkg = list[i]
+		local cx = ((n - 1) % cols) * (card_w + gap)
+		local cy = math.floor((n - 1) / cols) * (card_h + gap)
+		local sel = i == tabdata.selected_pkg
+		local name = "content_card_" .. i
+		add(lantern.panel(cx, cy, card_w, card_h, sel and "lantern_nav_selected.png" or nil),
+			("image[%f,%f;%f,%f;%s]"):format(cx + dp(1), cy + dp(1), card_w - dp(2), img_h,
+				core.formspec_escape(find_screenshot(pkg))))
+		local tag, tag_color
+		if update_icons[pkg.virtual_path or pkg.path] then
+			tag, tag_color = fgettext_ne("Update"), C.cyan_light
+		elseif pkg.type == "txp" and pkg.enabled then
+			tag, tag_color = fgettext_ne("Enabled"), C.amber_light
+		elseif pkg.is_modpack then
+			tag, tag_color = fgettext_ne("Modpack"), C.muted
+		end
+		if tag then
+			local tw = lantern.text_width(tag, g.px, 0.75) + dp(16)
+			add(("box[%f,%f;%f,%f;#080B11C0]"):format(cx + card_w - tw - dp(8), cy + dp(8), tw, dp(20)),
+				("style_type[label;font_size=*0.75;textcolor=%s]label[%f,%f;%s]"):format(tag_color,
+					cx + card_w - tw, cy + dp(18), core.formspec_escape(tag)))
+		end
+		local title = truncate(pkg.title or pkg.name, card_w - dp(28), g.px, 1)
+		local sub = pkg.author and fgettext_ne("by $1", pkg.author) or pkg.name
+		add(("style_type[label;font=bold;font_size=;textcolor=%s]label[%f,%f;%s]"):format(C.text,
+				cx + dp(14), cy + img_h + dp(10) + lh * 0.6, core.formspec_escape(title)),
+			("style_type[label;font=;font_size=*0.8;textcolor=%s]label[%f,%f;%s]"):format(C.dim,
+				cx + dp(14), cy + img_h + dp(10) + lh * 1.7,
+				core.formspec_escape(truncate(sub, card_w - dp(28), g.px, 0.8))),
+			"style_type[label;font=;font_size=;textcolor=]",
+			("style[%s;border=false;bgimg=;bgcolor=#0000]style[%s:hovered;bgcolor=#FFFFFF10]"):format(name, name),
+			("button[%f,%f;%f,%f;%s;]"):format(cx, cy, card_w, card_h, name))
+	end
+	add("scroll_container_end[]")
+	if scroll_max > 0 then
+		add(("scrollbaroptions[max=%d;smallstep=%d;largestep=%d;thumbsize=%d]"):format(
+				math.ceil(scroll_max / factor), math.ceil(card_h / factor / 2),
+				math.ceil(view_h / factor), math.ceil(view_h / factor)),
+			("scrollbar[%f,%f;%f,%f;vertical;content_scroll;%d]"):format(g.x + LW - dp(10), top, dp(10), view_h, scroll))
+	end
+	if #cards == 0 then
+		add(("style_type[label;textcolor=%s]label[%f,%f;%s]style_type[label;textcolor=]"):format(C.muted,
+				g.x + dp(4), top + dp(20), query ~= "" and fgettext("Nothing matches your filter.") or
+				fgettext("Nothing installed yet. Browse ContentDB to add some.")))
+	end
+
+	-- Details
+	local dx = g.x + LW + dp(20)
+	local selected_pkg = list[tabdata.selected_pkg]
+	add(lantern.panel(dx, top, DW, view_h))
+	if not selected_pkg then
+		return table.concat(fs)
+	end
+	local shot_h = DW * 0.42
+	add(("image[%f,%f;%f,%f;%s]"):format(dx + dp(1), top + dp(1), DW - dp(2), shot_h,
+			core.formspec_escape(find_screenshot(selected_pkg))))
+	local ix, iw = dx + dp(22), DW - dp(44)
+	local y = top + shot_h + dp(20) + lh * 0.5
+	local info = core.get_content_info(selected_pkg.path)
+	add(lantern.heading(ix, y, core.formspec_escape(truncate(selected_pkg.title or selected_pkg.name, iw, g.px, 1.4)), 1.4))
+	y = y + lh * 1.3
+	local meta = {}
+	if info.author and info.author ~= "" then
+		meta[#meta + 1] = fgettext_ne("by $1", info.author)
+	end
+	meta[#meta + 1] = selected_pkg.name
+	add(("style_type[label;font_size=*0.85;textcolor=%s]label[%f,%f;%s]style_type[label;font_size=;textcolor=]"):format(
+			C.dim, ix, y, core.formspec_escape(truncate(table.concat(meta, "  ·  "), iw, g.px, 0.85))))
+	y = y + lh * 0.8
+
+	-- bottom buttons
+	local by = top + view_h - dp(22) - bh
+	local bx = ix
+	local function action(name, label, kind, extra)
+		local w = bw(label)
+		add(lantern.button_style(name, kind, extra), ("button[%f,%f;%f,%f;%s;%s]"):format(bx, by, w, bh, name,
+				core.formspec_escape(label)))
+		bx = bx + w + dp(8)
+	end
+	local is_update = update_icons[selected_pkg.virtual_path or selected_pkg.path]
+	if is_update then
+		action("btn_mod_mgr_update", fgettext_ne("Update"), "primary", "font=bold")
+	end
+	if selected_pkg.is_modpack then
+		action("btn_mod_mgr_rename_modpack", fgettext_ne("Rename"), "secondary")
+	elseif selected_pkg.type == "txp" then
+		if selected_pkg.enabled then
+			action("btn_mod_mgr_disable_txp", fgettext_ne("Disable"), "secondary")
+			if selected_pkg.order > 1 then
+				action("btn_mod_mgr_txp_move_up", "↑", "secondary")
+			end
+			if selected_pkg.order < #pkgmgr.get_enabled_texture_packs() then
+				action("btn_mod_mgr_txp_move_down", "↓", "secondary")
+			end
+		else
+			action("btn_mod_mgr_use_txp", fgettext_ne("Enable"), "primary", "font=bold")
+		end
+	end
+	if core.may_modify_path(selected_pkg.path) then
+		local ul = fgettext_ne("Uninstall")
+		local w = bw(ul)
+		add(lantern.button_style("btn_mod_mgr_delete_mod", "secondary", "textcolor=#E58A7B"),
+			("button[%f,%f;%f,%f;btn_mod_mgr_delete_mod;%s]"):format(ix + iw - w, by, w, bh,
+				core.formspec_escape(ul)))
+	end
+
+	-- description + dependencies
+	local desc = selected_pkg.description and selected_pkg.description:trim() ~= "" and
+			selected_pkg.description or fgettext_ne("No package description available")
+	if selected_pkg.type == "mod" then
+		local hard = table.concat(info.depends or {}, ", ")
+		local soft = table.concat(info.optional_depends or {}, ", ")
+		desc = desc .. "\n"
+		if hard ~= "" then
+			desc = desc .. "\n" .. fgettext_ne("Depends on: $1", hard)
+		end
+		if soft ~= "" then
+			desc = desc .. "\n" .. fgettext_ne("Optional: $1", soft)
+		end
+	end
+	local desc_h = by - dp(16) - y
+	if desc_h > dp(40) then
+		add(("style[content_desc;border=false;textcolor=%s]"):format(C.nav_text),
+			("textarea[%f,%f;%f,%f;content_desc;;%s]"):format(ix - dp(4), y, iw + dp(8), desc_h,
+				core.formspec_escape(desc)))
+	end
+
+	return table.concat(fs)
+end
+
 local function get_formspec(tabview, name, tabdata)
 	if not packages then
 		update_packages()
@@ -91,6 +346,10 @@ local function get_formspec(tabview, name, tabdata)
 	local packages_with_updates = update_detector.get_all()
 	local update_icons = get_content_icons(packages_with_updates)
 	local update_count = #packages_with_updates
+	if tabview.lantern then
+		return get_formspec_lantern(tabview, tabdata, subtab_key, update_icons, update_count)
+	end
+
 	local contentdb_label
 	if update_count == 0 then
 		contentdb_label = fgettext("Browse online content")
@@ -271,6 +530,37 @@ local function handle_buttons(tabview, fields, tabname, tabdata)
 		return true
 	end
 
+	-- lantern layout
+	if fields.content_scroll then
+		local e = core.explode_scrollbar_event(fields.content_scroll)
+		if e.type == "CHG" then
+			tabdata.scroll = e.value
+		end
+	end
+	if fields.content_filter and fields.content_filter ~= (tabdata.filter or "") then
+		tabdata.filter = fields.content_filter
+		tabdata.scroll = 0
+		return true
+	end
+	for i = 1, 3 do
+		if fields["content_sub_" .. i] then
+			tabdata.subtab = i
+			tabdata.selected_pkg = 1
+			tabdata.scroll = 0
+			return true
+		end
+	end
+	for k in pairs(fields) do
+		local i = k:match("^content_card_(%d+)$")
+		if i then
+			tabdata.selected_pkg = tonumber(i)
+			return true
+		end
+	end
+	if fields.btn_contentdb_updates then
+		fields.btn_contentdb = true
+	end
+
 	if fields.pkglist then
 		local event = core.explode_table_event(fields.pkglist)
 		tabdata.selected_pkg = event.row
@@ -357,5 +647,6 @@ return {
 	end,
 	cbf_formspec = get_formspec,
 	cbf_button_handler = handle_buttons,
-	on_change = on_change
+	on_change = on_change,
+	lantern_layout = true,
 }

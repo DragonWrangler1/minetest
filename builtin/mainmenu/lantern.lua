@@ -52,6 +52,12 @@ function lantern.text_width(text, px, scale)
 	return len * font_px * 0.56 / px
 end
 
+-- Convert a size in (unscaled) design pixels to formspec units, so that
+-- buttons and rows keep the same pixel size as the text at any window size.
+function lantern.dp(v, px)
+	return v * core.get_window_info().real_gui_scaling / px
+end
+
 -- Height of a line of text in formspec units (at least `min`)
 function lantern.line_height(px, min)
 	return math.max(min or 0.4, lantern.font_px() * 1.5 / px)

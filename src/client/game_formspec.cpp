@@ -353,6 +353,147 @@ void GameFormSpec::showPlayerInventory(const std::string *fs_override)
 	fs_src.release(); // owned by GUIFormSpecMenu
 }
 
+// "lantern" UI theme: a compact column of buttons over the dimmed game and
+// a small info card. The formspec is larger than any window, so it is scaled
+// down to fill the screen (about 50 px per unit on a 1600x900 window).
+void GameFormSpec::showPauseMenuLantern(const std::string &control_text)
+{
+	auto simple_singleplayer_mode = m_client->m_simple_singleplayer_mode;
+	const std::string &address = m_client->getAddressName();
+	const char *text = "#F3F1EC", *dim = "#A9A59C", *amber = "#F2A541";
+
+	auto tex = [](const char *name) { return std::string(name); };
+	auto style = [&](const std::string &names, const char *bg, const char *bg_hover,
+			const char *color, bool bold) {
+		// A state suffix binds to one selector only, so add it to each name.
+		auto with_state = [&](const char *state) {
+			std::string out;
+			for (const std::string &n : str_split(names, ',')) {
+				if (!out.empty())
+					out += ",";
+				out += n + state;
+			}
+			return out;
+		};
+		std::ostringstream st;
+		st << "style[" << names << ";border=false;bgimg=" << tex(bg)
+			<< ";bgimg_middle=10;padding=-10;bgcolor=#FFFFFF;textcolor=" << color
+			<< (bold ? ";font=bold" : "") << "]"
+			<< "style[" << with_state(":hovered") << ";bgimg=" << tex(bg_hover) << "]"
+			<< "style[" << with_state(":pressed") << ";bgimg=lantern_button_pressed.png]";
+		return st.str();
+	};
+
+	const float W = 32.0f, H = 18.0f;
+	const float bx = 2.6f, bw = 6.0f, bh = 0.72f, gap = 0.1f;
+	std::ostringstream os;
+	os << "formspec_version[6]size[" << W << "," << H << ",false]padding[0,0]"
+		<< "position[0.5,0.5]anchor[0.5,0.5]bgcolor[#080B11B0;true]";
+
+	// Button column, vertically centered
+	int n_buttons = 5 + (simple_singleplayer_mode ? 0 : 1);
+#if !defined(__ANDROID__) && USE_SOUND
+	n_buttons++;
+#endif
+	float y = (H - (n_buttons * (bh + gap) + 0.4f + 1.6f)) / 2.0f;
+
+	os << "style_type[label;font=bold;font_size=*0.85;textcolor=" << amber << "]"
+		<< "label[" << bx << "," << y + 0.2f << ";" << strgettext("P A U S E D") << "]"
+		<< "style_type[label;font=bold;font_size=*1.9;textcolor=" << text << "]"
+		<< "label[" << bx << "," << y + 0.95f << ";"
+		<< (simple_singleplayer_mode ? strgettext("Singleplayer") :
+			(address.empty() ? strgettext("Hosting server") : strgettext("Multiplayer")))
+		<< "]style_type[label;font=;font_size=;textcolor=]";
+	y += 1.6f;
+
+	auto button = [&](const char *kind, const char *name, const std::string &label) {
+		os << kind << "[" << bx << "," << y << ";" << bw << "," << bh << ";" << name << ";"
+			<< label << "]";
+		y += bh + gap;
+	};
+
+	os << style("btn_continue", "lantern_button_primary.png",
+			"lantern_button_primary_hovered.png", "#1C1306", true);
+	os << style("btn_change_password,btn_settings,btn_sound,btn_exit_menu",
+			"lantern_button.png", "lantern_button_hovered.png", text, false);
+	os << style("btn_exit_os", "lantern_button.png", "lantern_button_hovered.png", "#E58A7B", false);
+
+	// TRANSLATORS: Pause menu button, try to keep the translation short
+	button("button_exit", "btn_continue", strgettext("Continue"));
+	if (!simple_singleplayer_mode)
+		// TRANSLATORS: Pause menu button, try to keep the translation short
+		button("button", "btn_change_password", strgettext("Change Password"));
+	// TRANSLATORS: Try to keep the translation short
+	button("button", "btn_settings", strgettext("Settings"));
+#if !defined(__ANDROID__) && USE_SOUND
+	// TRANSLATORS: Pause menu button, try to keep the translation short
+	button("button", "btn_sound", strgettext("Sound Volume"));
+#endif
+	os << "box[" << bx << "," << y + 0.15f << ";" << bw << ",0.03;#FFFFFF1A]";
+	y += 0.4f;
+	// TRANSLATORS: Pause menu button, try to keep the translation short
+	button("button_exit", "btn_exit_menu", strgettext("Exit to Menu"));
+	// TRANSLATORS: Pause menu button, try to keep the translation short (OS = Operating System)
+	button("button_exit", "btn_exit_os", strgettext("Exit to OS"));
+
+	// Info card, bottom right
+	std::ostringstream info;
+	// TRANSLATORS: Game mode (server or singleplayer)
+	info << strgettext("Mode") << ":  ";
+	if (!simple_singleplayer_mode)
+		info << (address.empty() ? strgettext("Hosting server") : strgettext("Remote server"));
+	else
+		info << strgettext("Singleplayer");
+	int lines = 1;
+	if (!simple_singleplayer_mode && address.empty()) {
+		static const std::string on = strgettext("On");
+		static const std::string off = strgettext("Off");
+		if (g_settings->getBool("enable_damage")) {
+			// TRANSLATORS: PvP = Player versus Player
+			info << "\n" << strgettext("PvP") << ":  " << (g_settings->getBool("enable_pvp") ? on : off);
+			lines++;
+		}
+		bool announced = g_settings->getBool("server_announce");
+		info << "\n" << strgettext("Public") << ":  " << (announced ? on : off);
+		lines++;
+		std::string server_name = g_settings->get("server_name");
+		str_formspec_escape(server_name);
+		if (announced && !server_name.empty()) {
+			info << "\n" << strgettext("Server Name") << ":  " << server_name;
+			lines++;
+		}
+	}
+	const float cw = 7.4f, ch = 1.3f + lines * 0.55f;
+	const float cx = W - 2.6f - cw, cy = H - 2.2f - ch;
+	os << "image[" << cx << "," << cy << ";" << cw << "," << ch << ";lantern_panel.png;16]"
+		<< "style_type[label;font=bold;font_size=*0.8;textcolor=" << dim << "]"
+		<< "label[" << cx + 0.45f << "," << cy + 0.5f << ";" << strgettext("THIS GAME") << "]"
+		<< "style_type[label;font=;font_size=;textcolor=]"
+		<< "style_type[textarea;textcolor=" << text << "]"
+		<< "textarea[" << cx + 0.35f << "," << cy + 0.85f << ";" << cw - 0.7f << ","
+		<< ch - 1.0f << ";;;" << info.str() << "]";
+
+	if (!control_text.empty()) {
+		os << "image[" << cx << ",1.5;" << cw << "," << cy - 2.0f << ";lantern_panel.png;16]"
+			<< "textarea[" << cx + 0.35f << ",1.8;" << cw - 0.7f << "," << cy - 2.6f
+			<< ";;;" << control_text << "]";
+	}
+
+	os << "style_type[label;font_size=*0.8;textcolor=" << dim << "]"
+		<< "label[" << bx << "," << H - 1.4f << ";" << PROJECT_DISPLAY_NAME " " VERSION_STRING
+		<< "  ·  " << strgettext("Esc to resume") << "]";
+
+	FormspecFormSource *fs_src = new FormspecFormSource(os.str());
+	HardcodedPauseFormspecHandler *txt_dst = new HardcodedPauseFormspecHandler();
+
+	GUIFormSpecMenu::create(m_formspec, m_client, m_rendering_engine->get_gui_env(),
+			fs_src, txt_dst, m_client->getFormspecPrepend(),
+			m_client->getSoundManager());
+	m_formspec->setFocus("btn_continue");
+	// game will be paused in next step, if in singleplayer (see Game::m_is_paused)
+	m_formspec->doPause = true;
+}
+
 #define SIZE_TAG "size[14.25,7.275,true]" // Fixed size (ignored in touchscreen mode)
 
 void GameFormSpec::showPauseMenu()
@@ -376,6 +517,11 @@ void GameFormSpec::showPauseMenu()
 	}
 
 	auto simple_singleplayer_mode = m_client->m_simple_singleplayer_mode;
+
+	if (g_settings->get("ui_theme") != "classic") {
+		showPauseMenuLantern(control_text);
+		return;
+	}
 
 	const float button_height = 0.8f;
 	const float spacing = 0.38f;

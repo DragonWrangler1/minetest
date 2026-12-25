@@ -159,6 +159,7 @@ local function get_formspec_lantern(tabview, tabdata, table_columns)
 	end
 
 	local lh = lantern.line_height(g.px, 0.5)
+	local function dp(v) return lantern.dp(v, g.px) end
 	local servers = get_sorted_servers()
 
 	-- Header and filter pills
@@ -171,29 +172,30 @@ local function get_formspec_lantern(tabview, tabdata, table_columns)
 	local pw = {}
 	local total = 0
 	for i, p in ipairs(pills) do
-		pw[i] = lantern.text_width(p[2], g.px) + 0.9
-		total = total + pw[i] + 0.2
+		pw[i] = lantern.text_width(p[2], g.px, 0.9) + dp(28)
+		total = total + pw[i] + dp(8)
 	end
-	local px_ = g.x + g.w - total + 0.2
-	local ph = math.max(0.75, lh * 1.5)
+	local px_ = g.x + g.w - total + dp(8)
+	local ph = dp(30)
 	for i, p in ipairs(pills) do
-		add(lantern.button_style(p[1], p[3] and "pill_selected" or "pill", p[3] and "font=bold" or nil),
-			("button[%f,%f;%f,%f;%s;%s]"):format(px_, g.y + 0.05, pw[i], ph, p[1],
+		add(lantern.button_style(p[1], p[3] and "pill_selected" or "pill",
+				p[3] and "font=bold;font_size=*0.9" or "font_size=*0.9"),
+			("button[%f,%f;%f,%f;%s;%s]"):format(px_, g.y + dp(6), pw[i], ph, p[1],
 				core.formspec_escape(p[2])))
-		px_ = px_ + pw[i] + 0.2
+		px_ = px_ + pw[i] + dp(8)
 	end
 
 	-- Geometry
-	local DW = math.max(6.4, math.min(7.6, g.w * 0.36))
-	local LW = g.w - DW - 0.4
-	local dx = g.x + LW + 0.4
-	local top = g.y + 1.35
+	local DW = math.max(dp(360), math.min(dp(400), g.w * 0.32))
+	local LW = g.w - DW - dp(20)
+	local dx = g.x + LW + dp(20)
+	local top = g.y + dp(64)
 
 	-- Search row
-	local sh = math.max(0.8, lh * 1.6)
-	add(lantern.panel(g.x, top, LW - 1.0, sh, "lantern_glass.png"),
+	local sh = dp(34)
+	add(lantern.panel(g.x, top, LW - sh - dp(8), sh, "lantern_glass.png"),
 		("style[te_search;border=false;textcolor=%s]"):format(C.text),
-		("field[%f,%f;%f,%f;te_search;;%s]"):format(g.x + 0.2, top, LW - 2.6, sh,
+		("field[%f,%f;%f,%f;te_search;;%s]"):format(g.x + dp(8), top, LW - sh - dp(8) - dp(72), sh,
 				core.formspec_escape(tabdata.search_for)),
 		"tooltip[te_search;" .. core.formspec_escape(table.concat({
 				fgettext("Possible filters"),
@@ -204,25 +206,25 @@ local function get_formspec_lantern(tabview, tabdata, table_columns)
 		}, "\n")) .. "]",
 		"field_enter_after_edit[te_search;true]",
 		"style[btn_mp_search,btn_mp_clear;border=false;bgimg=;padding=4]",
-		("image_button[%f,%f;0.6,0.6;%s;btn_mp_search;]"):format(g.x + LW - 2.35, top + (sh - 0.6) / 2,
-				lantern.tex("search.png")),
-		("image_button[%f,%f;0.6,0.6;%s;btn_mp_clear;]"):format(g.x + LW - 1.7, top + (sh - 0.6) / 2,
-				lantern.tex("clear.png")),
+		("image_button[%f,%f;%f,%f;%s;btn_mp_search;]"):format(g.x + LW - sh - dp(8) - dp(64),
+				top + dp(5), dp(24), dp(24), lantern.tex("search.png")),
+		("image_button[%f,%f;%f,%f;%s;btn_mp_clear;]"):format(g.x + LW - sh - dp(8) - dp(34),
+				top + dp(5), dp(24), dp(24), lantern.tex("clear.png")),
 		lantern.button_style("btn_mp_refresh", "secondary"),
-		("button[%f,%f;%f,%f;btn_mp_refresh;]"):format(g.x + LW - 0.85, top, 0.85, sh),
-		("image[%f,%f;0.5,0.5;%s]"):format(g.x + LW - 0.85 + 0.175, top + (sh - 0.5) / 2,
+		("button[%f,%f;%f,%f;btn_mp_refresh;]"):format(g.x + LW - sh, top, sh, sh),
+		("image[%f,%f;%f,%f;%s]"):format(g.x + LW - sh + dp(8), top + dp(8), dp(18), dp(18),
 				lantern.tex("refresh.png")),
 		"tooltip[btn_mp_clear;" .. fgettext("Clear") .. "]",
 		"tooltip[btn_mp_search;" .. fgettext("Search") .. "]",
 		"tooltip[btn_mp_refresh;" .. fgettext("Refresh") .. "]")
 
 	-- Server table
-	local ly = top + sh + 0.25
+	local ly = top + sh + dp(10)
 	local list_h = g.y + g.h - ly
 	add(lantern.panel(g.x, ly, LW, list_h, "lantern_glass.png"),
 		"tableoptions[background=#00000000;border=false;highlight=#F2A54140;highlight_text=#FFFFFF]",
 		table_columns,
-		("table[%f,%f;%f,%f;servers;"):format(g.x + 0.2, ly + 0.2, LW - 0.4, list_h - 0.4))
+		("table[%f,%f;%f,%f;servers;"):format(g.x + dp(10), ly + dp(10), LW - dp(20), list_h - dp(20)))
 
 	local rows = lantern_server_rows(tabdata, servers)
 	add(table.concat(rows, ","))
@@ -249,15 +251,16 @@ local function get_formspec_lantern(tabview, tabdata, table_columns)
 	local dy = top
 	local dh = g.y + g.h - dy
 	add(lantern.panel(dx, dy, DW, dh))
-	local ix, iw = dx + 0.35, DW - 0.7
-	local y = dy + 0.3 + lh * 0.5
+	local ix, iw = dx + dp(22), DW - dp(44)
+	local y = dy + dp(22) + lh * 0.5
 
 	-- bottom part: address, name/password, buttons
-	local fh = math.max(0.75, lh * 1.5)
-	local bh = math.max(0.95, lh * 1.8)
-	local by = dy + dh - 0.35 - bh
-	local np_y = by - 0.3 - fh
-	local ad_y = np_y - lh * 1.3 - 0.25 - fh
+	local fh = dp(34)
+	local bh = dp(34)
+	local by = dy + dh - dp(22) - bh
+	local pw_y = by - dp(24) - fh
+	local np_y = pw_y - lh * 1.4 - fh
+	local ad_y = np_y - lh * 1.4 - fh
 
 	if selected_server then
 		add(lantern.caption(ix, y, fgettext("SELECTED SERVER")))
@@ -287,13 +290,14 @@ local function get_formspec_lantern(tabview, tabdata, table_columns)
 		else
 			icons[#icons + 1] = { "btn_add_favorite", "server_favorite.png", fgettext("Add favorite") }
 		end
-		local bx = dx + DW - 0.35 - #icons * 0.7 + 0.1
+		local ib = dp(30)
+		local bx = dx + DW - dp(22) - #icons * (ib + dp(6)) + dp(6)
 		for _, ic in ipairs(icons) do
 			add(lantern.button_style(ic[1], "secondary"),
-				("button[%f,%f;0.6,0.6;%s;]"):format(bx, dy + 0.25, ic[1]),
-				("image[%f,%f;0.36,0.36;%s]"):format(bx + 0.12, dy + 0.37, lantern.tex(ic[2])),
+				("button[%f,%f;%f,%f;%s;]"):format(bx, dy + dp(16), ib, ib, ic[1]),
+				("image[%f,%f;%f,%f;%s]"):format(bx + dp(7), dy + dp(23), dp(16), dp(16), lantern.tex(ic[2])),
 				("tooltip[%s;%s]"):format(ic[1], ic[3]))
-			bx = bx + 0.7
+			bx = bx + ib + dp(6)
 		end
 
 		local name = selected_server.name or selected_server.address or ""
@@ -347,33 +351,30 @@ local function get_formspec_lantern(tabview, tabdata, table_columns)
 
 	-- Address / port
 	add(("box[%f,%f;%f,0.02;#FFFFFF14]"):format(ix, ad_y - lh * 1.1 - 0.15, iw),
-		("field[%f,%f;%f,%f;te_address;%s;%s]"):format(ix, ad_y, iw - 1.8, fh,
+		("field[%f,%f;%f,%f;te_address;%s;%s]"):format(ix, ad_y, iw - dp(106), fh,
 			-- TRANSLATORS: Network address
 			fgettext("Address"), core.formspec_escape(core.settings:get("address"))),
-		("field[%f,%f;1.6,%f;te_port;%s;%s]"):format(ix + iw - 1.6, ad_y, fh,
+		("field[%f,%f;%f,%f;te_port;%s;%s]"):format(ix + iw - dp(96), ad_y, dp(96), fh,
 			-- TRANSLATORS: Network port
 			fgettext("Port"), core.formspec_escape(core.settings:get("remote_port"))),
-		("field[%f,%f;%f,%f;te_name;%s;%s]"):format(ix, np_y, iw / 2 - 0.1, fh,
+		("field[%f,%f;%f,%f;te_name;%s;%s]"):format(ix, np_y, iw, fh,
 			fgettext("Name"), core.formspec_escape(core.settings:get("name"))),
-		("pwdfield[%f,%f;%f,%f;te_pwd;%s]"):format(ix + iw / 2 + 0.1, np_y, iw / 2 - 0.1, fh,
+		("pwdfield[%f,%f;%f,%f;te_pwd;%s]"):format(ix, pw_y, iw, fh,
 			fgettext("Password")))
 
-	-- Buttons
+	-- Buttons (right aligned, natural width)
 	local split = core.settings:get_bool("enable_split_login_register")
+	local join_label = split and fgettext_ne("Login") or fgettext_ne("Join")
+	local jw = lantern.text_width(join_label, g.px) + dp(48)
+	local jx = ix + iw - jw
+	add(lantern.button_style("btn_mp_login", "primary", "font=bold"),
+		("button[%f,%f;%f,%f;btn_mp_login;%s]"):format(jx, by, jw, bh, core.formspec_escape(join_label)))
 	if split then
+		local rl = fgettext_ne("Register")
+		local rw = lantern.text_width(rl, g.px) + dp(32)
 		add(lantern.button_style("btn_mp_register", "secondary"),
-			("button[%f,%f;%f,%f;btn_mp_register;%s]"):format(ix, by, iw * 0.4 - 0.1, bh,
-				-- TRANSLATORS: Register an account on a server
-				fgettext("Register")),
-			lantern.button_style("btn_mp_login", "primary", "font=bold;font_size=*1.1"),
-			("button[%f,%f;%f,%f;btn_mp_login;%s]"):format(ix + iw * 0.4 + 0.1, by, iw * 0.6 - 0.1, bh,
-				-- TRANSLATORS: Login to server
-				fgettext("Login")))
-	else
-		add(lantern.button_style("btn_mp_login", "primary", "font=bold;font_size=*1.1"),
-			("button[%f,%f;%f,%f;btn_mp_login;%s]"):format(ix, by, iw, bh,
-				-- TRANSLATORS: Join a server
-				fgettext("Join")))
+			("button[%f,%f;%f,%f;btn_mp_register;%s]"):format(jx - dp(10) - rw, by, rw, bh,
+				core.formspec_escape(rl)))
 	end
 
 	return table.concat(fs)

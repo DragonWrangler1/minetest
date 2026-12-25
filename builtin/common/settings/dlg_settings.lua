@@ -751,6 +751,7 @@ local function get_formspec_lantern(dialogdata)
 	local M = 0.6
 	local NW = 5.2
 	local char_w = lantern.text_width("a", px)
+	local function dp(v) return lantern.dp(v, px) end
 
 	formspec_show_hack = not formspec_show_hack
 
@@ -779,25 +780,28 @@ local function get_formspec_lantern(dialogdata)
 		lantern.heading(M + 0.1, M + 1.45, fgettext("Settings"), 1.8))
 
 	local sy = M + 2.2
-	add(lantern.panel(M, sy, NW, 0.8, "lantern_glass.png"),
+	local sh = dp(34)
+	add(lantern.panel(M, sy, NW, sh, "lantern_glass.png"),
 		("style[search_query;border=false;textcolor=%s]"):format(C.text),
-		("field[%f,%f;%f,0.8;search_query;;%s]"):format(M + 0.15, sy, NW - 1.6,
+		("field[%f,%f;%f,%f;search_query;;%s]"):format(M + 0.15, sy, NW - dp(80), sh,
 				core.formspec_escape(dialogdata.query or "")),
 		"field_enter_after_edit[search_query;true]",
 		"field_close_on_enter[search_query;false]",
 		"style[search,search_clear;border=false;bgimg=;padding=4]",
-		("image_button[%f,%f;0.6,0.6;%s;search;]"):format(M + NW - 1.35, sy + 0.1, lantern.tex("search.png")),
-		("image_button[%f,%f;0.6,0.6;%s;search_clear;]"):format(M + NW - 0.7, sy + 0.1, lantern.tex("clear.png")),
+		("image_button[%f,%f;%f,%f;%s;search;]"):format(M + NW - dp(64), sy + dp(5), dp(24), dp(24),
+				lantern.tex("search.png")),
+		("image_button[%f,%f;%f,%f;%s;search_clear;]"):format(M + NW - dp(34), sy + dp(5), dp(24), dp(24),
+				lantern.tex("clear.png")),
 		"tooltip[search;", fgettext("Search"), "]",
 		"tooltip[search_clear;", fgettext("Clear"), "]")
 
 	-- Page list
-	local ly = sy + 1.1
+	local ly = sy + sh + dp(16)
 	local lh = H - ly - M - 1.2
 	add(("scroll_container[%f,%f;%f,%f;leftscroll;vertical;0.1;0]"):format(M, ly, NW, lh))
 	local y = 0
 	local last_section = nil
-	local item_h = 0.68
+	local item_h = dp(32)
 	for _, other_page in ipairs(filtered_pages) do
 		if other_page.section ~= last_section then
 			if last_section ~= nil or y > 0 then
@@ -807,12 +811,13 @@ local function get_formspec_lantern(dialogdata)
 			last_section = other_page.section
 			y = y + 0.6
 		end
-		local name = "page_" .. other_page.id
+		-- ids can contain ':' (e.g. "Content: Games"), which style[] would read as a state
+		local name = "page_" .. other_page.id:gsub("[^%w_]", "_")
 		local selected = other_page.id == page_id
 		add(lantern.button_style(name, selected and "nav_selected" or "nav",
 				"halign=left" .. (selected and ";font=bold" or ""), math.floor(0.35 * px)),
 			("button[0,%f;%f,%f;%s;%s]"):format(y, NW - 0.1, item_h, name, fgettext(other_page.title)))
-		y = y + item_h + 0.06
+		y = y + item_h + dp(2)
 	end
 	if #filtered_pages == 0 then
 		add("label[0.15,0.35;", fgettext("No results"), "]")
@@ -1098,7 +1103,7 @@ local function buttonhandler(this, fields)
 	end
 
 	for _, page in ipairs(all_pages) do
-		if fields["page_" .. page.id] then
+		if fields["page_" .. page.id] or fields["page_" .. page.id:gsub("[^%w_]", "_")] then
 			dialogdata.page_id = page.id
 			dialogdata.components = nil
 			dialogdata.rightscroll = 0
